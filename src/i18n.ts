@@ -90,7 +90,8 @@ export const I18N = {
     dismissNotice: 'Zamknij',
     printTitle: 'Lista osób',
     setRoot: 'Ustaw jako osobę główną',
-    rowTooltip: 'Kliknij, aby wybrać; kliknij dwukrotnie lub naciśnij Enter, aby ustawić jako osobę główną',
+    rowTooltip:
+      'Kliknij, aby wybrać; kliknij dwukrotnie lub naciśnij Enter, aby ustawić jako osobę główną',
     countTotal: (n: number) => `${n}`,
     countFiltered: (matched: number, total: number) => `${matched} / ${total}`,
     // Settings schema labels
