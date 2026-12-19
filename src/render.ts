@@ -1,0 +1,346 @@
+/**
+ * Virtualized DOM table rendering and sticky-aware auto-scroll helpers for `person-list-oaks`.
+ */
+
+import type { PersonListStrings } from './i18n';
+import type { ColumnKey, DisplayList, PersonListOptions, PersonRow, SortField } from './types';
+
+/** Fixed row height in CSS pixels used for O(1) virtual scroll calculations. */
+export const ROW_HEIGHT = 33;
+
+/** Extra rows rendered above and below the visible viewport for smooth scrolling. */
+export const VIRTUAL_OVERSCAN = 12;
+
+/** Ordered list of all configurable table columns. */
+export const ALL_COLUMNS: readonly ColumnKey[] = [
+  'lastName',
+  'firstName',
+  'birthDate',
+  'birthPlace',
+  'deathDate',
+  'deathPlace',
+];
+
+const COLUMN_WEIGHTS: Record<ColumnKey | 'fullName', { weight: number; minPx: number }> = {
+  lastName: { weight: 18, minPx: 95 },
+  firstName: { weight: 16, minPx: 85 },
+  birthDate: { weight: 13, minPx: 88 },
+  birthPlace: { weight: 23, minPx: 115 },
+  deathDate: { weight: 13, minPx: 88 },
+  deathPlace: { weight: 23, minPx: 115 },
+  fullName: { weight: 100, minPx: 140 },
+};
+
+const ACTIONS_COL_PX = 32;
+
+const TARGET_SVG =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<circle cx="12" cy="12" r="8"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/>' +
+  '</svg>';
+
+/** Computed slice of matched rows to mount into the DOM. */
+export interface VirtualRange {
+  startIndex: number;
+  endIndex: number;
+  topSpacerPx: number;
+  bottomSpacerPx: number;
+}
+
+/** Escapes special HTML characters for safe markup interpolation. */
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Returns the active columns in display order (falling back to a full-name column if all are hidden). */
+export function resolveVisibleColumns(
+  columns: Record<ColumnKey, boolean>,
+): Array<ColumnKey | 'fullName'> {
+  const visible = ALL_COLUMNS.filter((key) => columns[key]);
+  return visible.length > 0 ? visible : ['fullName'];
+}
+
+/** Returns the localized column header label for a column key. */
+export function columnLabel(col: ColumnKey | 'fullName', strings: PersonListStrings): string {
+  switch (col) {
+    case 'lastName':
+      return strings.colLastName;
+    case 'firstName':
+      return strings.colFirstName;
+    case 'birthDate':
+      return strings.colBirthDate;
+    case 'birthPlace':
+      return strings.colBirthPlace;
+    case 'deathDate':
+      return strings.colDeathDate;
+    case 'deathPlace':
+      return strings.colDeathPlace;
+    case 'fullName':
+      return strings.colNameFallback;
+  }
+}
+
+/** Returns the sortable field corresponding to a column key, or `null` if not sortable. */
+export function columnSortField(col: ColumnKey | 'fullName'): SortField | null {
+  if (col === 'lastName' || col === 'firstName' || col === 'birthDate') return col;
+  return null;
+}
+
+/** Returns the text value for a given person row and column key. */
+export function columnCellValue(row: PersonRow, col: ColumnKey | 'fullName'): string {
+  switch (col) {
+    case 'lastName':
+      return row.lastName;
+    case 'firstName':
+      return row.firstName;
+    case 'birthDate':
+      return row.birthDateText;
+    case 'birthPlace':
+      return row.birthPlace;
+    case 'deathDate':
+      return row.deathDateText;
+    case 'deathPlace':
+      return row.deathPlace;
+    case 'fullName':
+      return row.fullName;
+  }
+}
+
+/** Builds a `<colgroup>` HTML fragment and minimum table width for jitter-free fixed column layout. */
+export function renderColGroupHtml(columns: Record<ColumnKey, boolean>): {
+  colGroupHtml: string;
+  minWidthPx: number;
+} {
+  const cols = resolveVisibleColumns(columns);
+  const totalWeight = cols.reduce((sum, col) => sum + COLUMN_WEIGHTS[col].weight, 0);
+  const minWidthPx = cols.reduce((sum, col) => sum + COLUMN_WEIGHTS[col].minPx, 0) + ACTIONS_COL_PX;
+
+  const colTags = cols.map((col) => {
+    const pct = ((COLUMN_WEIGHTS[col].weight / totalWeight) * 100).toFixed(2);
+    return `<col style="width:calc((100% - ${ACTIONS_COL_PX}px) * ${pct} / 100)">`;
+  });
+  colTags.push(`<col style="width:${ACTIONS_COL_PX}px">`);
+  return { colGroupHtml: colTags.join(''), minWidthPx };
+}
+
+/** Renders the `<thead>` HTML for the currently visible columns and active sort state. */
+export function renderTableHeadHtml(
+  options: PersonListOptions,
+  strings: PersonListStrings,
+): string {
+  const cols = resolveVisibleColumns(options.columns);
+  const cells = cols.map((col) => {
+    const label = columnLabel(col, strings);
+    const sortField = columnSortField(col);
+    if (!sortField) {
+      return `<th scope="col"><span class="pl-th-label">${escapeHtml(label)}</span></th>`;
+    }
+    const isActive = options.sortBy === sortField;
+    const ariaSort = isActive
+      ? options.sortDirection === 'asc'
+        ? 'ascending'
+        : 'descending'
+      : 'none';
+    const icon = isActive ? (options.sortDirection === 'asc' ? '▲' : '▼') : '⇅';
+    const nextTitle =
+      isActive && options.sortDirection === 'asc'
+        ? strings.sortDescTitle(label)
+        : strings.sortAscTitle(label);
+    return (
+      `<th scope="col">` +
+      `<button type="button" class="pl-sort-btn" data-sort-field="${sortField}" aria-sort="${ariaSort}" title="${escapeHtml(nextTitle)}">` +
+      `<span>${escapeHtml(label)}</span>` +
+      `<span class="pl-sort-icon" aria-hidden="true">${icon}</span>` +
+      `</button>` +
+      `</th>`
+    );
+  });
+  cells.push('<th scope="col" class="pl-col-actions" aria-label=""></th>');
+  return `<tr>${cells.join('')}</tr>`;
+}
+
+/** Computes the slice of matched rows visible for a given scroll container geometry. */
+export function computeVirtualRange(params: {
+  totalRows: number;
+  scrollTop: number;
+  viewportHeight: number;
+  headerHeight: number;
+  footerHeight?: number;
+  overscan?: number;
+}): VirtualRange {
+  const { totalRows, scrollTop, viewportHeight, headerHeight } = params;
+  const footerHeight = params.footerHeight ?? 0;
+  const overscan = params.overscan ?? VIRTUAL_OVERSCAN;
+  if (totalRows === 0) {
+    return { startIndex: 0, endIndex: 0, topSpacerPx: 0, bottomSpacerPx: 0 };
+  }
+  const effectiveScrollTop = Math.max(0, scrollTop);
+  const visibleHeight = Math.max(ROW_HEIGHT * 10, viewportHeight - headerHeight - footerHeight);
+  const startIndex = Math.max(0, Math.floor(effectiveScrollTop / ROW_HEIGHT) - overscan);
+  const endIndex = Math.min(
+    totalRows,
+    Math.ceil((effectiveScrollTop + visibleHeight) / ROW_HEIGHT) + overscan,
+  );
+  return {
+    startIndex,
+    endIndex,
+    topSpacerPx: startIndex * ROW_HEIGHT,
+    bottomSpacerPx: Math.max(0, (totalRows - endIndex) * ROW_HEIGHT),
+  };
+}
+
+/** Computes the ideal `scrollTop` to bring `selectedPersonId` into view, or `null` if already visible. */
+export function computeSelectedScrollTop(params: {
+  display: DisplayList;
+  selectedPersonId: string | null;
+  currentScrollTop: number;
+  viewportHeight: number;
+  headerHeight: number;
+  footerHeight?: number;
+}): number | null {
+  const { display, selectedPersonId, currentScrollTop, viewportHeight, headerHeight } = params;
+  const footerHeight = params.footerHeight ?? 0;
+  if (!selectedPersonId) return null;
+
+  // Outside-filter selection is rendered in sticky `<tfoot>`, so it is always visible.
+  if (display.outsideFilterSelected?.id === selectedPersonId) {
+    return null;
+  }
+
+  const idx = display.matched.findIndex((row) => row.id === selectedPersonId);
+  if (idx === -1) return null;
+
+  const rowTop = idx * ROW_HEIGHT;
+  const rowBottom = rowTop + ROW_HEIGHT;
+  const visibleHeight = Math.max(ROW_HEIGHT, viewportHeight - headerHeight - footerHeight);
+
+  if (rowTop >= currentScrollTop && rowBottom <= currentScrollTop + visibleHeight) {
+    return null;
+  }
+
+  return Math.max(0, rowTop - Math.max(0, (visibleHeight - ROW_HEIGHT) / 2));
+}
+
+/** Renders a single `<tr>` element HTML for a person row. */
+function renderPersonRowHtml(params: {
+  row: PersonRow;
+  cols: Array<ColumnKey | 'fullName'>;
+  isSelected: boolean;
+  isOutsideFilter: boolean;
+  strings: PersonListStrings;
+}): string {
+  const { row, cols, isSelected, isOutsideFilter, strings } = params;
+  const classes = ['pl-row'];
+  if (isSelected) classes.push('pl-selected');
+  if (isOutsideFilter) classes.push('pl-outside-filter');
+
+  const tds = cols.map((col, idx) => {
+    const val = columnCellValue(row, col);
+    const escaped = escapeHtml(val);
+    const isDate = col === 'birthDate' || col === 'deathDate';
+    const isPlace = col === 'birthPlace' || col === 'deathPlace';
+    const cellClass = isDate ? 'pl-cell-date' : isPlace ? 'pl-cell-muted' : '';
+    const titleAttr = val ? ` title="${escaped}"` : '';
+
+    if (idx === 0 && isOutsideFilter) {
+      return (
+        `<td class="${cellClass}"${titleAttr}>` +
+        `<span class="pl-cell-primary">` +
+        `<span class="pl-cell-text">${escaped || escapeHtml(row.fullName)}</span>` +
+        `<span class="pl-outside-badge" title="${escapeHtml(strings.outsideFilterTitle)}">${escapeHtml(strings.outsideFilterBadge)}</span>` +
+        `</span>` +
+        `</td>`
+      );
+    }
+
+    return `<td class="${cellClass}"${titleAttr}>${escaped}</td>`;
+  });
+
+  tds.push(
+    `<td class="pl-col-actions">` +
+      `<button type="button" class="pl-root-btn" data-root-person-id="${escapeHtml(row.id)}" title="${escapeHtml(strings.setRootAction)}" aria-label="${escapeHtml(strings.setRootAction)}">${TARGET_SVG}</button>` +
+      `</td>`,
+  );
+
+  return (
+    `<tr class="${classes.join(' ')}" data-person-id="${escapeHtml(row.id)}" data-sex="${row.sex}"` +
+    `${isSelected ? ' aria-selected="true"' : ''}` +
+    `${isOutsideFilter ? ' data-outside-filter="true"' : ''}>` +
+    `${tds.join('')}` +
+    `</tr>`
+  );
+}
+
+/** Renders the sticky `<tfoot>` HTML when the selected person is excluded by the active filter. */
+export function renderTableFootHtml(params: {
+  display: DisplayList;
+  options: PersonListOptions;
+  strings: PersonListStrings;
+}): string {
+  const { display, options, strings } = params;
+  if (!display.outsideFilterSelected) return '';
+  const cols = resolveVisibleColumns(options.columns);
+  return renderPersonRowHtml({
+    row: display.outsideFilterSelected,
+    cols,
+    isSelected: true,
+    isOutsideFilter: true,
+    strings,
+  });
+}
+
+/** Renders the `<tbody>` HTML for either a virtualized slice or the full matched list. */
+export function renderTableBodyHtml(params: {
+  display: DisplayList;
+  options: PersonListOptions;
+  selectedPersonId: string | null;
+  strings: PersonListStrings;
+  virtualRange?: VirtualRange;
+}): string {
+  const { display, options, selectedPersonId, strings, virtualRange } = params;
+  const cols = resolveVisibleColumns(options.columns);
+  const colSpan = cols.length + 1;
+
+  if (display.totalCount === 0) {
+    return `<tr><td colspan="${colSpan}" class="pl-empty-cell">${escapeHtml(strings.noPeople)}</td></tr>`;
+  }
+
+  if (display.matched.length === 0) {
+    return `<tr><td colspan="${colSpan}" class="pl-empty-cell">${escapeHtml(strings.noMatches)}</td></tr>`;
+  }
+
+  const rowsHtml: string[] = [];
+  const start = virtualRange ? virtualRange.startIndex : 0;
+  const end = virtualRange ? virtualRange.endIndex : display.matched.length;
+
+  if (virtualRange && virtualRange.topSpacerPx > 0) {
+    rowsHtml.push(
+      `<tr class="pl-spacer" aria-hidden="true"><td colspan="${colSpan}" style="height:${virtualRange.topSpacerPx}px"></td></tr>`,
+    );
+  }
+
+  for (let i = start; i < end; i++) {
+    const row = display.matched[i]!;
+    rowsHtml.push(
+      renderPersonRowHtml({
+        row,
+        cols,
+        isSelected: row.id === selectedPersonId,
+        isOutsideFilter: false,
+        strings,
+      }),
+    );
+  }
+
+  if (virtualRange && virtualRange.bottomSpacerPx > 0) {
+    rowsHtml.push(
+      `<tr class="pl-spacer" aria-hidden="true"><td colspan="${colSpan}" style="height:${virtualRange.bottomSpacerPx}px"></td></tr>`,
+    );
+  }
+
+  return rowsHtml.join('');
+}

@@ -1,11 +1,20 @@
 # Changelog
 
-## 0.1.0
+All notable changes to this project will be documented in this file.
 
-- Initial release of Person List (`person-list-oaks`).
-- Unified search/filtering by name, date (including year ranges), and place.
-- Auto-scrolling to the selected person, with out-of-filter selected person pinned and clearly marked.
-- Configurable columns (last name, first name, birth date, birth place, death date, death place).
-- Configurable color-coding by sex (style and per-sex colors).
-- Sorting by last name, first name, and date of birth (ascending/descending).
-- Light/dark theme support, EN/PL localization, and printable HTML export.
+## [0.2.0] - 2026-12-19
+
+### Changed
+
+- Reworked virtualized table rendering with fixed `<colgroup>` layout and pre-sorted filtering for instant responsiveness on 5,000+ person trees
+- Moved the out-of-filter selected person row into a sticky `<tfoot>` (`position: sticky; bottom: 0`) so clicking or double-clicking filtered rows causes zero layout shift
+- Updated sex color-coding to keep clean white/dark row backgrounds with a crisp colored strip on the left
+- Preserved row DOM nodes on selection so double-click to set root works reliably across all views
+- Reordered host settings so Birth place, Death place, Birth date, and Death date appear in the quick settings bar while Sorting stays in All options
+- Upgraded to `@oaksjs/plugin@^0.1.3` and `@oaksjs/devtools@^0.3.0` with auto-discovered Polish `PLUGIN_README.pl.md`
+
+## [0.1.0] - 2026-12-19
+
+### Added
+
+- Initial release of Person List (`person-list-oaks`) with unified search/filtering, configurable columns, sex color-coding, sorting, auto-scroll to selected person, light/dark themes, EN/PL localization, and printable HTML export

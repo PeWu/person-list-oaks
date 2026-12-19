@@ -1,20 +1,20 @@
 {
   "id": "person-list-oaks",
   "title": "Person List",
-  "description": "Searchable, sortable list of people with unified name/date/place filtering, configurable columns, sex color-coding, and auto-scroll to the selected person.",
-  "locales": {
-    "pl": {
-      "title": "Lista osób",
-      "description": "Przeszukiwalna i sortowalna lista osób z jednoczesnym filtrowaniem po nazwisku, dacie i miejscu, konfigurowalnymi kolumnami, kolorowaniem według płci i automatycznym przewijaniem do wybranej osoby."
-    }
-  },
+  "description": "Searchable, sortable directory of people in your family tree with unified filtering by name, date, and place, configurable birth/death columns, optional sex color-coding, automatic scrolling to the selected person, and printable HTML export.",
   "author": "Przemek Wiech",
   "homepageUrl": "https://github.com/PeWu/person-list-oaks",
   "protocolVersion": "1",
   "networkAccess": [],
   "supportedFormats": ["simple"],
   "capabilities": {
-    "queries": ["getAll", "getPeople"],
+    "queries": ["getAll", "getPeople", "getAncestors", "getDescendants"],
     "requiresCompleteDataset": false
+  },
+  "locales": {
+    "pl": {
+      "title": "Lista osób",
+      "description": "Przeszukiwalna i sortowalna lista osób w drzewie rodzinnym z jednym polem filtrowania (imię, nazwisko, data, miejsce), konfigurowalnymi kolumnami urodzenia i śmierci, opcjonalnym kolorowaniem według płci, automatycznym przewijaniem do wybranej osoby oraz eksportem do druku."
+    }
   }
 }
