@@ -11,6 +11,9 @@ export const ROW_HEIGHT = 33;
 /** Extra rows rendered above and below the visible viewport for smooth scrolling. */
 export const VIRTUAL_OVERSCAN = 12;
 
+/** Maximum row distance for smooth scrolling; longer jumps scroll immediately. */
+export const SMOOTH_SCROLL_MAX_ROWS = 50;
+
 /** Ordered list of all configurable table columns. */
 export const ALL_COLUMNS: readonly ColumnKey[] = [
   'lastName',
@@ -223,6 +226,23 @@ export function computeSelectedScrollTop(params: {
   }
 
   return Math.max(0, rowTop - Math.max(0, (visibleHeight - ROW_HEIGHT) / 2));
+}
+
+/**
+ * Uses `'smooth'` only when the distance to scroll is within `maxSmoothRows` rows;
+ * for longer jumps (e.g. across thousands of rows), falls back to `'auto'` so the
+ * viewport jumps immediately instead of animating for several seconds.
+ */
+export function resolveScrollBehavior(
+  currentScrollTop: number,
+  targetScrollTop: number,
+  requested: ScrollBehavior,
+  rowHeight = ROW_HEIGHT,
+  maxSmoothRows = SMOOTH_SCROLL_MAX_ROWS,
+): ScrollBehavior {
+  if (requested !== 'smooth') return requested;
+  const distanceRows = Math.abs(targetScrollTop - currentScrollTop) / rowHeight;
+  return distanceRows <= maxSmoothRows ? 'smooth' : 'auto';
 }
 
 /** Renders a single `<tr>` element HTML for a person row. */

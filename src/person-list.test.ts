@@ -20,8 +20,10 @@ import {
   renderTableBodyHtml,
   renderTableFootHtml,
   renderTableHeadHtml,
+  resolveScrollBehavior,
   resolveVisibleColumns,
   ROW_HEIGHT,
+  SMOOTH_SCROLL_MAX_ROWS,
 } from './render';
 import { DEFAULT_SETTINGS, resolveOptions } from './schema';
 
@@ -303,5 +305,21 @@ describe('person-list-oaks', () => {
     });
     expect(html).toContain('data-person-id="I2500"');
     expect(html).toContain('class="pl-spacer"');
+  });
+
+  it('uses smooth scrolling for nearby rows and jumps immediately for distant rows', () => {
+    expect(resolveScrollBehavior(0, 10 * ROW_HEIGHT, 'smooth')).toBe('smooth');
+    expect(resolveScrollBehavior(5000, 5000 - SMOOTH_SCROLL_MAX_ROWS * ROW_HEIGHT, 'smooth')).toBe(
+      'smooth',
+    );
+
+    expect(resolveScrollBehavior(0, (SMOOTH_SCROLL_MAX_ROWS + 1) * ROW_HEIGHT, 'smooth')).toBe(
+      'auto',
+    );
+    expect(resolveScrollBehavior(0, 4000 * ROW_HEIGHT, 'smooth')).toBe('auto');
+    expect(resolveScrollBehavior(4000 * ROW_HEIGHT, 0, 'smooth')).toBe('auto');
+
+    expect(resolveScrollBehavior(0, 5 * ROW_HEIGHT, 'auto')).toBe('auto');
+    expect(resolveScrollBehavior(0, 5 * ROW_HEIGHT, 'instant')).toBe('instant');
   });
 });

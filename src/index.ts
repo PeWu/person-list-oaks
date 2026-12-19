@@ -28,6 +28,7 @@ import {
   renderTableBodyHtml,
   renderTableFootHtml,
   renderTableHeadHtml,
+  resolveScrollBehavior,
   ROW_HEIGHT,
   type VirtualRange,
 } from './render';
@@ -471,19 +472,20 @@ function updateFilteredList(autoScroll: boolean, scrollBehavior: ScrollBehavior 
 
   const footerHeight = lastDisplay.outsideFilterSelected ? ROW_HEIGHT : 0;
 
+  let maxScrollTop = 0;
   if (tableWrapEl) {
     const visibleHeight = Math.max(
       0,
       tableWrapEl.clientHeight - (theadEl ? theadEl.offsetHeight : 0) - footerHeight,
     );
-    const maxScrollTop = Math.max(0, lastDisplay.matched.length * ROW_HEIGHT - visibleHeight);
+    maxScrollTop = Math.max(0, lastDisplay.matched.length * ROW_HEIGHT - visibleHeight);
     if (tableWrapEl.scrollTop > maxScrollTop) {
       tableWrapEl.scrollTop = maxScrollTop;
     }
   }
 
   if (autoScroll && tableWrapEl) {
-    const targetTop = computeSelectedScrollTop({
+    const rawTargetTop = computeSelectedScrollTop({
       display: lastDisplay,
       selectedPersonId,
       currentScrollTop: tableWrapEl.scrollTop,
@@ -491,8 +493,14 @@ function updateFilteredList(autoScroll: boolean, scrollBehavior: ScrollBehavior 
       headerHeight: theadEl ? theadEl.offsetHeight : 0,
       footerHeight,
     });
-    if (targetTop !== null) {
-      if (scrollBehavior === 'smooth') {
+    if (rawTargetTop !== null) {
+      const targetTop = Math.min(rawTargetTop, maxScrollTop);
+      const effectiveBehavior = resolveScrollBehavior(
+        tableWrapEl.scrollTop,
+        targetTop,
+        scrollBehavior,
+      );
+      if (effectiveBehavior === 'smooth') {
         tableWrapEl.scrollTo({ top: targetTop, behavior: 'smooth' });
       } else {
         tableWrapEl.scrollTop = targetTop;
