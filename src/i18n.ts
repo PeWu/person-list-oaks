@@ -25,6 +25,7 @@ export interface PersonListStrings {
   setRootAction: string;
   noPeople: string;
   noMatches: string;
+  loadError: string;
   partialNotice: string;
   dismissNotice: string;
   sortAscTitle: (col: string) => string;
@@ -63,6 +64,7 @@ const EN: PersonListStrings = {
   setRootAction: 'Show chart for this person',
   noPeople: 'No people to display.',
   noMatches: 'No people match your filter.',
+  loadError: 'Could not load people from this data source.',
   partialNotice: 'Showing loaded profiles only (partial dataset).',
   dismissNotice: 'Dismiss',
   sortAscTitle: (col) => `Sort by ${col} (ascending)`,
@@ -110,6 +112,7 @@ const PL: PersonListStrings = {
   setRootAction: 'Ustaw jako osobę główną',
   noPeople: 'Brak osób do wyświetlenia.',
   noMatches: 'Brak osób pasujących do filtra.',
+  loadError: 'Nie udało się wczytać listy osób z tego źródła danych.',
   partialNotice: 'Pokazano tylko wczytane profile (częściowy zestaw danych).',
   dismissNotice: 'Zamknij',
   sortAscTitle: (col) => `Sortuj według: ${col} (rosnąco)`,

@@ -8,7 +8,7 @@ Searchable, sortable person directory plugin for [OAKS v1](https://github.com/Pe
 
 Load this plugin in any OAKS v1 shell using its versioned manifest URL:
 
-- **v0.2.0 manifest:** https://pewu.github.io/person-list-oaks/v0.2.0/manifest.json
+- **v0.2.4 manifest:** https://pewu.github.io/person-list-oaks/v0.2.4/manifest.json
 
 ## Features
 

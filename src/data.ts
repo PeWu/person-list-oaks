@@ -3,23 +3,12 @@
  * for `person-list-oaks`.
  */
 
-import type {
-  Sex,
-  SimpleData,
-  SimpleDate,
-  SimpleDateParts,
-  SimpleIndividual,
-} from '@oaksjs/plugin';
+import type { SimpleData, SimpleDate, SimpleDateParts, SimpleIndividual } from '@oaksjs/plugin';
+import { sanitizeSex } from '@oaksjs/plugin/helpers';
 import type { PersonListStrings } from './i18n';
 import type { DisplayList, PersonRow, SortDirection, SortField } from './types';
 
-/** Whitelists untrusted sex values to valid OAKS `Sex` codes (`M`, `F`, `X`, `U`). */
-export function sanitizeSex(sex: unknown): Sex {
-  if (sex === 'M' || sex === 'F' || sex === 'X' || sex === 'U') {
-    return sex;
-  }
-  return 'U';
-}
+export { sanitizeSex };
 
 /** Normalizes text for case- and diacritic-insensitive search (including Polish `ł`/`Ł`). */
 export function normalizeSearchText(input: string): string {
@@ -194,35 +183,6 @@ export function extractPersonRow(person: SimpleIndividual, strings: PersonListSt
 /** Builds `PersonRow[]` from a `SimpleData` snapshot. */
 export function buildPersonRows(data: SimpleData, strings: PersonListStrings): PersonRow[] {
   return data.individuals.map((ind) => extractPersonRow(ind, strings));
-}
-
-/** Merges multiple `SimpleData` responses by deduplicating individuals and families by ID. */
-export function mergeSimpleData(...datasets: SimpleData[]): SimpleData {
-  const individuals = new Map<string, SimpleIndividual>();
-  const families = new Map<string, SimpleData['families'][number]>();
-  for (const ds of datasets) {
-    for (const ind of ds.individuals ?? []) {
-      const prev = individuals.get(ind.id);
-      if (!prev) {
-        individuals.set(ind.id, ind);
-      } else {
-        individuals.set(ind.id, {
-          ...prev,
-          ...ind,
-          birth: ind.birth ?? prev.birth,
-          death: ind.death ?? prev.death,
-          alternateNames: ind.alternateNames ?? prev.alternateNames,
-        });
-      }
-    }
-    for (const fam of ds.families ?? []) {
-      families.set(fam.id, fam);
-    }
-  }
-  return {
-    individuals: [...individuals.values()],
-    families: [...families.values()],
-  };
 }
 
 /** Compares two optional strings with empty values always pushed to the end. */

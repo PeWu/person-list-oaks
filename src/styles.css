@@ -28,7 +28,7 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --pl-bg: var(--oaks-bg, #0f172a);
-  --pl-surface: var(--oaks-canvas, #1e293b);
+  --pl-surface: var(--oaks-surface-solid, #1e293b);
   --pl-surface-hover: var(--oaks-surface-hover, #273449);
   --pl-border: var(--oaks-border, #334155);
   --pl-border-strong: var(--oaks-border-strong, #475569);
@@ -449,11 +449,22 @@ body,
     width: 7px;
     height: 7px;
     padding: 0;
-    border-color: var(--pl-accent);
-    background: var(--pl-accent);
+    border-color: var(--pl-muted);
+    background: var(--pl-text-secondary);
     font-size: 0;
     line-height: 0;
     overflow: hidden;
+  }
+
+  .pl-outside-badge {
+    display: inline-block;
+    flex-shrink: 1;
+    max-width: 45%;
+    padding: 1px 5px;
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
@@ -475,7 +486,7 @@ body,
 .pl-col-actions {
   position: sticky;
   right: 0;
-  width: 30px;
+  width: 32px;
   padding-left: 2px !important;
   padding-right: 6px !important;
   text-align: right;

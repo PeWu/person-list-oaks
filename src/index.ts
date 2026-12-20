@@ -10,7 +10,6 @@
 /// <reference types="@oaksjs/plugin/assets" />
 
 import {
-  createPlugin,
   type ExportFormat,
   type InitPayload,
   type OaksPluginCallbacks,
@@ -21,12 +20,15 @@ import {
 } from '@oaksjs/plugin';
 import {
   applyOaksTheme,
+  autoMountPlugin,
   createRenderController,
   injectStyle,
   isCancelledError,
+  isPartialSubgraph,
   mergeSettings,
+  mergeSimpleData,
 } from '@oaksjs/plugin/helpers';
-import { buildDisplayListFromSorted, buildPersonRows, mergeSimpleData, sortRows } from './data';
+import { buildDisplayListFromSorted, buildPersonRows, sortRows } from './data';
 import { buildPrintHtml } from './export';
 import { tr } from './i18n';
 import {
@@ -57,10 +59,12 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
   // -------------------------------------------------------------------------
 
   let ctxRef: OaksPluginContext<'simple'> | null = null;
+  let sourceInfo: InitPayload['sourceInfo'] | null = null;
   let locale = 'en';
   let theme: ThemeMode = 'light';
   let isEagerSource = true;
   let isPartialData = false;
+  let hasLoadError = false;
   let isDestroyed = false;
   let treeLabel = '';
   let rootPersonId: string | null = null;
@@ -71,6 +75,10 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
   let noticeDismissed = false;
   const renderCtrl = createRenderController();
   const lookupCtrl = createRenderController();
+
+  const PERSIST_DEBOUNCE_MS = 200;
+  let persistTimerId: ReturnType<typeof setTimeout> | null = null;
+  let persistDirty = false;
 
   let loadedData: SimpleData = { individuals: [], families: [] };
   let allRows: PersonRow[] = [];
@@ -104,18 +112,13 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
   // Data Loading & Pre-Sorting
   // -------------------------------------------------------------------------
 
-  /** Marks the dataset as partial whenever a query reports incomplete or truncated results. */
-  function trackQueryCompleteness(res: {
-    complete?: boolean;
-    scope?: { truncated?: boolean };
-  }): void {
-    if (res.complete === false || res.scope?.truncated === true) {
-      isPartialData = true;
-    }
-  }
-
   /** Persists local UI state (active sort override and search query) via OAKS host pluginState. */
   function persistPluginState(): void {
+    if (persistTimerId !== null) {
+      clearTimeout(persistTimerId);
+      persistTimerId = null;
+    }
+    persistDirty = false;
     ctxRef?.setPluginState({
       ...(sortOverride
         ? { sortBy: sortOverride.sortBy, sortDirection: sortOverride.sortDirection }
@@ -124,15 +127,50 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     });
   }
 
+  /** Debounces `persistPluginState()` during rapid search typing. */
+  function schedulePersistPluginState(): void {
+    persistDirty = true;
+    if (persistTimerId !== null) {
+      clearTimeout(persistTimerId);
+    }
+    persistTimerId = setTimeout(() => {
+      persistTimerId = null;
+      if (!isDestroyed && persistDirty) {
+        persistPluginState();
+      }
+    }, PERSIST_DEBOUNCE_MS);
+  }
+
+  /** Flushes any pending debounced `pluginState` write immediately. */
+  function flushPendingPersistPluginState(): void {
+    if (persistTimerId !== null) {
+      clearTimeout(persistTimerId);
+      persistTimerId = null;
+    }
+    if (persistDirty) {
+      persistPluginState();
+    }
+  }
+
   /** Loads all people for eager sources or a broad neighborhood for lazy online sources. */
   async function loadData(ctx: OaksPluginContext<'simple'>, focusId: string | null): Promise<void> {
     await renderCtrl.run(async (token) => {
+      hasLoadError = false;
       if (isEagerSource) {
-        const res = await ctx.getAll({ signal: token.signal });
-        if (!token.isCurrent() || isDestroyed) return;
-        trackQueryCompleteness(res);
-        loadedData = res.data;
-        rebuildRows();
+        try {
+          const res = await ctx.getAll({ signal: token.signal });
+          if (!token.isCurrent() || isDestroyed) return;
+          if (isPartialSubgraph(res, sourceInfo)) {
+            isPartialData = true;
+          }
+          loadedData = res.data;
+          rebuildRows();
+        } catch (err) {
+          if (isCancelledError(err) || !token.isCurrent() || isDestroyed) return;
+          hasLoadError = true;
+          loadedData = { individuals: [], families: [] };
+          rebuildRows();
+        }
         return;
       }
 
@@ -160,21 +198,23 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
 
       const fetched: SimpleData[] = [];
       if (anc.status === 'fulfilled') {
-        trackQueryCompleteness(anc.value);
+        if (isPartialSubgraph(anc.value, sourceInfo)) isPartialData = true;
         fetched.push(anc.value.data);
       }
       if (desc.status === 'fulfilled') {
-        trackQueryCompleteness(desc.value);
+        if (isPartialSubgraph(desc.value, sourceInfo)) isPartialData = true;
         fetched.push(desc.value.data);
       }
       if (nearby.status === 'fulfilled') {
-        trackQueryCompleteness(nearby.value);
+        if (isPartialSubgraph(nearby.value, sourceInfo)) isPartialData = true;
         fetched.push(nearby.value.data);
       }
 
       // Merge into live `loadedData` after awaiting so concurrent `ensurePersonLoaded()`
       // additions are never overwritten.
-      loadedData = mergeSimpleData(loadedData, ...fetched);
+      for (const chunk of fetched) {
+        loadedData = mergeSimpleData(loadedData, chunk);
+      }
       rebuildRows();
     });
   }
@@ -200,7 +240,9 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
           { signal: token.signal },
         );
         if (!token.isCurrent() || isDestroyed) return;
-        trackQueryCompleteness(res);
+        if (isPartialSubgraph(res, sourceInfo)) {
+          isPartialData = true;
+        }
         loadedData = mergeSimpleData(loadedData, res.data);
         rebuildRows();
       } catch (err) {
@@ -321,7 +363,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     // Search box input & clear handling (O(n) scan over pre-sorted rows + ~40 DOM nodes)
     searchInputEl.addEventListener('input', () => {
       searchQuery = searchInputEl?.value ?? '';
-      persistPluginState();
+      schedulePersistPluginState();
       updateFilteredList(true, 'auto');
     });
 
@@ -414,6 +456,18 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         moveSelectionBy(-1);
+      } else if (e.key === 'Home' && !isInteractiveTarget) {
+        e.preventDefault();
+        selectRowByIndex(0);
+      } else if (e.key === 'End' && !isInteractiveTarget) {
+        e.preventDefault();
+        selectRowByIndex(getOrderedVisibleRows().length - 1);
+      } else if (e.key === 'PageDown' && !isInteractiveTarget) {
+        e.preventDefault();
+        moveSelectionBy(getPageStep());
+      } else if (e.key === 'PageUp' && !isInteractiveTarget) {
+        e.preventDefault();
+        moveSelectionBy(-getPageStep());
       } else if (e.key === 'Enter' && selectedPersonId && !isInteractiveTarget) {
         e.preventDefault();
         ctxRef?.setRootPerson(selectedPersonId);
@@ -496,21 +550,31 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     }
   }
 
-  /** Moves the active selection up or down by `delta` among the currently visible rows without re-filtering. */
-  function moveSelectionBy(delta: number): void {
+  /** Returns the currently navigable rows in visual order (matched rows plus optional sticky footer). */
+  function getOrderedVisibleRows(): PersonRow[] {
     const ordered: PersonRow[] = [...lastDisplay.matched];
     if (lastDisplay.outsideFilterSelected) {
       ordered.push(lastDisplay.outsideFilterSelected);
     }
-    if (ordered.length === 0) return;
+    return ordered;
+  }
 
-    const currentIdx = selectedPersonId ? ordered.findIndex((r) => r.id === selectedPersonId) : -1;
-    const nextIdx =
-      currentIdx === -1
-        ? delta > 0
-          ? 0
-          : ordered.length - 1
-        : Math.max(0, Math.min(ordered.length - 1, currentIdx + delta));
+  /** Computes the number of visible rows per page for `PageUp` / `PageDown` navigation. */
+  function getPageStep(): number {
+    if (!tableWrapEl) return 10;
+    const footerHeight = lastDisplay.outsideFilterSelected ? ROW_HEIGHT : 0;
+    const visibleHeight = Math.max(
+      ROW_HEIGHT,
+      tableWrapEl.clientHeight - (theadEl ? theadEl.offsetHeight : 0) - footerHeight,
+    );
+    return Math.max(1, Math.floor(visibleHeight / ROW_HEIGHT));
+  }
+
+  /** Selects the visible row at `targetIdx` (clamped to bounds) without re-filtering. */
+  function selectRowByIndex(targetIdx: number): void {
+    const ordered = getOrderedVisibleRows();
+    if (ordered.length === 0) return;
+    const nextIdx = Math.max(0, Math.min(ordered.length - 1, targetIdx));
     const nextRow = ordered[nextIdx];
     if (!nextRow || nextRow.id === selectedPersonId) return;
 
@@ -521,6 +585,16 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     ctxRef?.selectPerson(nextRow.id);
     scrollSelectedIntoView(true, 'auto');
     renderVirtualBody(true);
+  }
+
+  /** Moves the active selection up or down by `delta` among the currently visible rows without re-filtering. */
+  function moveSelectionBy(delta: number): void {
+    const ordered = getOrderedVisibleRows();
+    if (ordered.length === 0) return;
+
+    const currentIdx = selectedPersonId ? ordered.findIndex((r) => r.id === selectedPersonId) : -1;
+    const nextIdx = currentIdx === -1 ? (delta > 0 ? 0 : ordered.length - 1) : currentIdx + delta;
+    selectRowByIndex(nextIdx);
   }
 
   /** Computes and renders only the visible virtual slice of `tbody` (and `tfoot` when forced). */
@@ -572,6 +646,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       rootPersonId,
       strings,
       virtualRange: range,
+      errorMessage: hasLoadError ? strings.loadError : null,
     });
 
     if (hadBodyFocus || hadFooterFocus) {
@@ -596,6 +671,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     });
 
     if (tableEl) {
+      tableEl.setAttribute('aria-rowcount', String(lastDisplay.matched.length + 1));
       tableEl.style.minWidth =
         lastDisplay.matched.length === 0 ? '100%' : `${lastTableMinWidthPx}px`;
     }
@@ -679,10 +755,12 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     async onInit(init: InitPayload, ctx) {
       isDestroyed = false;
       ctxRef = ctx;
+      sourceInfo = init.sourceInfo ?? null;
       locale = init.locale;
       theme = init.theme;
       isEagerSource = Boolean(init.sourceInfo?.isEager ?? true);
       isPartialData = !isEagerSource;
+      hasLoadError = false;
       treeLabel = init.sourceInfo?.label ?? '';
       rootPersonId = init.rootPersonId;
       selectedPersonId = init.selectedPersonId ?? init.rootPersonId;
@@ -784,6 +862,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     },
 
     onDestroy() {
+      flushPendingPersistPluginState();
       isDestroyed = true;
       renderCtrl.cancel();
       lookupCtrl.cancel();
@@ -812,6 +891,8 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       tbodyEl = null;
       tfootEl = null;
       ctxRef = null;
+      sourceInfo = null;
+      hasLoadError = false;
       loadedData = { individuals: [], families: [] };
       allRows = [];
       sortedRows = [];
@@ -827,14 +908,4 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
   };
 }
 
-const isVitest =
-  typeof globalThis !== 'undefined' &&
-  ('__vitest_worker__' in globalThis ||
-    Boolean(
-      (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
-        ?.VITEST,
-    ));
-
-if (!isVitest && typeof window !== 'undefined') {
-  createPlugin<'simple'>(createPersonListPluginCallbacks());
-}
+autoMountPlugin<'simple'>(createPersonListPluginCallbacks);

@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.4] - 2026-12-20
+
+### Changed
+
+- Catch non-`CANCELLED` `getAll` errors inside `loadData()` and render an in-pane error state while still completing `onInit`
+- Improve dark-mode surface hierarchy (`--oaks-surface-solid`), use a neutral compact root dot below `420px`, clamp `.pl-outside-badge` in narrow panes, and align `.pl-col-actions` width to `32px`
+- Add `aria-rowcount` / `aria-rowindex` grid attributes, wire `Home`/`End`/`PageUp`/`PageDown` keyboard navigation, and debounce `persistPluginState()` during search input
+- Adopt `@oaksjs/plugin@^0.1.6` helpers (`isPartialSubgraph`, `mergeSimpleData`, `sanitizeSex`, `autoMountPlugin`) and `@oaksjs/devtools@^0.3.2`, update `README.md` manifest URL, and expand unit/lifecycle tests
+
 ## [0.2.3] - 2026-12-20
 
 ### Changed

@@ -2,8 +2,7 @@
  * Printable HTML export helper for `person-list-oaks`.
  */
 
-import { escapeHtml } from '@oaksjs/plugin/helpers';
-import { sanitizeSex } from './data';
+import { escapeHtml, sanitizeSex } from '@oaksjs/plugin/helpers';
 import type { PersonListStrings } from './i18n';
 import { columnLabel, findFirstNameColumn, formatCellValue, resolveVisibleColumns } from './render';
 import type { DisplayList, PersonListOptions } from './types';

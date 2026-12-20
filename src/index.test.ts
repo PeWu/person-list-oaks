@@ -403,9 +403,11 @@ describe('person-list-oaks protocol & lifecycle', () => {
       const table = fakeDoc.findByTag('table');
       expect(table?.getAttribute('role')).toBe('grid');
       expect(table?.getAttribute('aria-label')).toBe('Person List');
+      expect(table?.getAttribute('aria-rowcount')).toBe('2');
 
       const tbody = fakeDoc.findByTag('tbody');
       expect(tbody?.innerHTML).toContain('data-person-id="I2"');
+      expect(tbody?.innerHTML).toContain('aria-rowindex="2"');
       expect(tbody?.innerHTML).not.toContain('data-person-id="I1"');
     } finally {
       plugin.destroy();
@@ -661,6 +663,110 @@ describe('person-list-oaks protocol & lifecycle', () => {
       tbody.dispatchEvent({ type: 'dblclick', target: btn });
       await host.flush(5);
       expect(host.rootRequests.length).toBe(beforeCount);
+    } finally {
+      plugin.destroy();
+      host.close();
+    }
+  });
+
+  it('catches non-CANCELLED getAll errors, renders an in-pane error state, and still completes onInit', async () => {
+    const host = createMockPluginHost({
+      sourceInfo: { isEager: true },
+      onGetAll: () => {
+        throw {
+          code: 'SOURCE_ERROR',
+          message: 'Backend unavailable',
+          retryable: true,
+        };
+      },
+    });
+    const plugin = createPlugin<'simple'>(createPersonListPluginCallbacks(), { port: host.port });
+
+    try {
+      await host.waitForBooted();
+      const ready = await host.init({
+        rootPersonId: null,
+        selectedPersonId: null,
+        locale: 'en',
+      });
+
+      expect(ready.supportedExports).toEqual(['print-html']);
+      expect(ready.settingsSchema?.sections.map((s) => s.id)).toEqual(['columns', 'appearance']);
+      expect(host.fatalErrors).toEqual([]);
+
+      const table = fakeDoc.findByTag('table');
+      const tbody = fakeDoc.findByTag('tbody');
+      expect(tbody?.innerHTML).toContain('Could not load people from this data source.');
+      expect(table?.style.minWidth).toBe('100%');
+      expect(table?.getAttribute('aria-rowcount')).toBe('1');
+    } finally {
+      plugin.destroy();
+      host.close();
+    }
+  });
+
+  it('rejects unsupported export formats cleanly', async () => {
+    const data = makeDataset(makePerson('I1', 'Maria', 'Skłodowska', 'F', 1867));
+    const host = createMockPluginHost({
+      defaultData: data,
+      sourceInfo: { isEager: true },
+    });
+    const plugin = createPlugin<'simple'>(createPersonListPluginCallbacks(), { port: host.port });
+
+    try {
+      await host.waitForBooted();
+      await host.init({ rootPersonId: 'I1', selectedPersonId: 'I1' });
+
+      await expect(host.exportChart('svg')).rejects.toThrow(/Unsupported export format: svg/);
+    } finally {
+      plugin.destroy();
+      host.close();
+    }
+  });
+
+  it('supports Home, End, PageDown, and PageUp keyboard navigation and sets aria-rowcount/aria-rowindex', async () => {
+    const people = Array.from({ length: 25 }, (_, i) => {
+      const n = String(i + 1).padStart(2, '0');
+      return makePerson(`I${n}`, `Person${n}`, `Surname${n}`, i % 2 === 0 ? 'M' : 'F', 1900 + i);
+    });
+    const host = createMockPluginHost({
+      defaultData: makeDataset(...people),
+      sourceInfo: { isEager: true },
+    });
+    const plugin = createPlugin<'simple'>(createPersonListPluginCallbacks(), { port: host.port });
+
+    try {
+      await host.waitForBooted();
+      await host.init({ rootPersonId: 'I01', selectedPersonId: 'I01' });
+
+      const table = fakeDoc.findByTag('table')!;
+      const tbody = fakeDoc.findByTag('tbody')!;
+      const tableWrap = fakeDoc.findByClass('pl-table-wrap')!;
+      // 33px header + 5 * 33px visible rows = 198px clientHeight -> page step = 5
+      tableWrap.clientHeight = 198;
+
+      expect(table.getAttribute('aria-rowcount')).toBe('26');
+      expect(tbody.innerHTML).toContain('aria-rowindex="2"');
+
+      // PageDown moves from index 0 (I01) to index 5 (I06)
+      tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'PageDown' });
+      await host.flush(5);
+      expect(host.selectedPeople.at(-1)).toBe('I06');
+
+      // End jumps to the last row (I25)
+      tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'End' });
+      await host.flush(5);
+      expect(host.selectedPeople.at(-1)).toBe('I25');
+
+      // PageUp moves back by 5 rows from index 24 (I25) to index 19 (I20)
+      tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'PageUp' });
+      await host.flush(5);
+      expect(host.selectedPeople.at(-1)).toBe('I20');
+
+      // Home jumps back to the first row (I01)
+      tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'Home' });
+      await host.flush(5);
+      expect(host.selectedPeople.at(-1)).toBe('I01');
     } finally {
       plugin.destroy();
       host.close();

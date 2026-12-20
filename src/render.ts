@@ -2,8 +2,7 @@
  * Virtualized DOM table rendering and sticky-aware auto-scroll helpers for `person-list-oaks`.
  */
 
-import { escapeHtml } from '@oaksjs/plugin/helpers';
-import { sanitizeSex } from './data';
+import { escapeHtml, sanitizeSex } from '@oaksjs/plugin/helpers';
 import type { PersonListStrings } from './i18n';
 import type { ColumnKey, DisplayList, PersonListOptions, PersonRow, SortField } from './types';
 
@@ -271,9 +270,10 @@ function renderPersonRowHtml(params: {
   isSelected: boolean;
   isRoot: boolean;
   isOutsideFilter: boolean;
+  rowIndex?: number;
   strings: PersonListStrings;
 }): string {
-  const { row, cols, isSelected, isRoot, isOutsideFilter, strings } = params;
+  const { row, cols, isSelected, isRoot, isOutsideFilter, rowIndex, strings } = params;
   const classes = ['pl-row'];
   if (isSelected) classes.push('pl-selected');
   if (isRoot) classes.push('pl-root-person');
@@ -335,7 +335,8 @@ function renderPersonRowHtml(params: {
     `<tr class="${classes.join(' ')}" data-person-id="${escapeHtml(row.id)}" data-sex="${safeSex}"` +
     `${isSelected ? ' aria-selected="true"' : ''}` +
     `${isRoot ? ' data-root="true"' : ''}` +
-    `${isOutsideFilter ? ' data-outside-filter="true"' : ''}>` +
+    `${isOutsideFilter ? ' data-outside-filter="true"' : ''}` +
+    `${rowIndex !== undefined ? ` aria-rowindex="${rowIndex}"` : ''}>` +
     `${tds.join('')}` +
     `</tr>`
   );
@@ -369,10 +370,23 @@ export function renderTableBodyHtml(params: {
   rootPersonId?: string | null;
   strings: PersonListStrings;
   virtualRange?: VirtualRange;
+  errorMessage?: string | null;
 }): string {
-  const { display, options, selectedPersonId, rootPersonId = null, strings, virtualRange } = params;
+  const {
+    display,
+    options,
+    selectedPersonId,
+    rootPersonId = null,
+    strings,
+    virtualRange,
+    errorMessage = null,
+  } = params;
   const cols = resolveVisibleColumns(options.columns);
   const colSpan = cols.length + 1;
+
+  if (errorMessage) {
+    return `<tr><td colspan="${colSpan}" class="pl-empty-cell">${escapeHtml(errorMessage)}</td></tr>`;
+  }
 
   if (display.totalCount === 0) {
     return `<tr><td colspan="${colSpan}" class="pl-empty-cell">${escapeHtml(strings.noPeople)}</td></tr>`;
@@ -401,6 +415,7 @@ export function renderTableBodyHtml(params: {
         isSelected: row.id === selectedPersonId,
         isRoot: row.id === rootPersonId,
         isOutsideFilter: false,
+        rowIndex: i + 2,
         strings,
       }),
     );
