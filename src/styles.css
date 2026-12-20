@@ -134,7 +134,7 @@ body,
 
 .pl-search-input:focus {
   border-color: var(--pl-accent);
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+  box-shadow: 0 0 0 2px var(--pl-accent-soft);
 }
 
 .pl-search-clear {
@@ -240,6 +240,7 @@ body,
   top: 0;
   z-index: 5;
   padding: 0;
+  overflow: hidden;
   text-align: left;
   font-size: 11.5px;
   font-weight: 600;
@@ -251,8 +252,10 @@ body,
 }
 
 .pl-th-label {
-  display: inline-flex;
-  align-items: center;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 7px 10px;
 }
 
@@ -273,6 +276,12 @@ body,
   transition: background-color 120ms ease;
 }
 
+.pl-sort-btn > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .pl-sort-btn:hover {
   background: var(--pl-surface-hover);
   color: var(--pl-text);
@@ -289,6 +298,7 @@ body,
 }
 
 .pl-sort-icon {
+  flex-shrink: 0;
   font-size: 9px;
   line-height: 1;
   opacity: 0.35;
@@ -378,7 +388,7 @@ body,
   background: var(--pl-outside-bg);
   border-top: 2px dashed var(--pl-outside-border);
   border-bottom: 1px solid var(--pl-outside-border);
-  box-shadow: 0 -2px 8px rgba(15, 23, 42, 0.08);
+  box-shadow: var(--oaks-shadow, 0 -2px 8px rgba(15, 23, 42, 0.08));
 }
 
 .pl-root .pl-table tfoot .pl-row.pl-outside-filter td:first-child,
@@ -396,6 +406,7 @@ body,
 }
 
 .pl-cell-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -427,6 +438,23 @@ body,
   font-weight: 600;
   font-style: normal;
   line-height: 1.4;
+}
+
+@media (max-width: 420px) {
+  .pl-cell-primary {
+    gap: 4px;
+  }
+
+  .pl-root-badge {
+    width: 7px;
+    height: 7px;
+    padding: 0;
+    border-color: var(--pl-accent);
+    background: var(--pl-accent);
+    font-size: 0;
+    line-height: 0;
+    overflow: hidden;
+  }
 }
 
 .pl-outside-badge {

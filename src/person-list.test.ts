@@ -510,6 +510,51 @@ describe('person-list-oaks', () => {
     expect(footHtml).not.toContain('data-root-person-id="I1"');
   });
 
+  it('does not duplicate fullName in the first cell of root or outside-filter rows when the column value is empty', () => {
+    const strings = tr('en');
+    const givenOnly: SimpleIndividual = {
+      id: 'I50',
+      name: { given: 'Madonna', surname: '', full: 'Madonna' },
+      sex: 'F',
+      famc: [],
+      fams: [],
+      mediaIds: [],
+    };
+    const row = extractPersonRow(givenOnly, strings);
+    const display = {
+      matched: [row],
+      outsideFilterSelected: null,
+      totalCount: 1,
+      hasFilter: false,
+    };
+
+    // Root row with empty lastName should keep lastName cell empty rather than duplicating fullName
+    const defaultHtml = renderTableBodyHtml({
+      display,
+      options: resolveOptions(DEFAULT_SETTINGS),
+      selectedPersonId: null,
+      rootPersonId: 'I50',
+      strings,
+    });
+    expect(defaultHtml).toContain('<span class="pl-cell-text"></span>');
+
+    // Root row whose first visible column is birthDate (empty) should not inject fullName into birthDate
+    const birthDateFirst = resolveOptions({
+      ...DEFAULT_SETTINGS,
+      showLastName: false,
+      showFirstName: false,
+    });
+    const dateFirstHtml = renderTableBodyHtml({
+      display,
+      options: birthDateFirst,
+      selectedPersonId: null,
+      rootPersonId: 'I50',
+      strings,
+    });
+    expect(dateFirstHtml).toContain('<span class="pl-cell-text"></span>');
+    expect(dateFirstHtml).not.toContain('>Madonna</span>');
+  });
+
   it('places aria-sort on <th> elements and gives the actions header a localized aria-label', () => {
     const enStrings = tr('en');
     const plStrings = tr('pl');

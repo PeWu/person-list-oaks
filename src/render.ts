@@ -310,7 +310,7 @@ function renderPersonRowHtml(params: {
       return (
         `<td class="${cellClass}"${titleAttr}>` +
         `<span class="pl-cell-primary">` +
-        `<span class="pl-cell-text">${escaped || escapeHtml(row.fullName)}</span>` +
+        `<span class="pl-cell-text">${escaped}</span>` +
         `${badges.join('')}` +
         `</span>` +
         `</td>`

@@ -13,6 +13,7 @@ import {
   createPlugin,
   type ExportFormat,
   type InitPayload,
+  type OaksPluginCallbacks,
   type OaksPluginContext,
   type SettingsValues,
   type SimpleData,
@@ -23,6 +24,7 @@ import {
   createRenderController,
   injectStyle,
   isCancelledError,
+  mergeSettings,
 } from '@oaksjs/plugin/helpers';
 import { buildDisplayListFromSorted, buildPersonRows, mergeSimpleData, sortRows } from './data';
 import { buildPrintHtml } from './export';
@@ -48,750 +50,791 @@ import {
 import stylesCss from './styles.css';
 import type { DisplayList, PersonRow, SortDirection, SortField } from './types';
 
-// ---------------------------------------------------------------------------
-// Runtime State
-// ---------------------------------------------------------------------------
+/** Creates an isolated OAKS v1 callback set for `person-list-oaks`. */
+export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'> {
+  // -------------------------------------------------------------------------
+  // Runtime State
+  // -------------------------------------------------------------------------
 
-let ctxRef: OaksPluginContext<'simple'> | null = null;
-let locale = 'en';
-let theme: ThemeMode = 'light';
-let isEagerSource = true;
-let isPartialData = false;
-let isDestroyed = false;
-let treeLabel = '';
-let rootPersonId: string | null = null;
-let selectedPersonId: string | null = null;
-let settings: SettingsValues = { ...DEFAULT_SETTINGS };
-let sortOverride: { sortBy: SortField; sortDirection: SortDirection } | null = null;
-let searchQuery = '';
-let noticeDismissed = false;
-const renderCtrl = createRenderController();
-const lookupCtrl = createRenderController();
+  let ctxRef: OaksPluginContext<'simple'> | null = null;
+  let locale = 'en';
+  let theme: ThemeMode = 'light';
+  let isEagerSource = true;
+  let isPartialData = false;
+  let isDestroyed = false;
+  let treeLabel = '';
+  let rootPersonId: string | null = null;
+  let selectedPersonId: string | null = null;
+  let settings: SettingsValues = { ...DEFAULT_SETTINGS };
+  let sortOverride: { sortBy: SortField; sortDirection: SortDirection } | null = null;
+  let searchQuery = '';
+  let noticeDismissed = false;
+  const renderCtrl = createRenderController();
+  const lookupCtrl = createRenderController();
 
-let loadedData: SimpleData = { individuals: [], families: [] };
-let allRows: PersonRow[] = [];
-/** Cached pre-sorted rows so search keystrokes never re-run `Intl.Collator` sorting. */
-let sortedRows: PersonRow[] = [];
-let lastDisplay: DisplayList = {
-  matched: [],
-  outsideFilterSelected: null,
-  totalCount: 0,
-  hasFilter: false,
-};
-let lastVirtualRange: VirtualRange | null = null;
-let scrollRafId: number | null = null;
+  let loadedData: SimpleData = { individuals: [], families: [] };
+  let allRows: PersonRow[] = [];
+  /** Cached pre-sorted rows so search keystrokes never re-run `Intl.Collator` sorting. */
+  let sortedRows: PersonRow[] = [];
+  let lastDisplay: DisplayList = {
+    matched: [],
+    outsideFilterSelected: null,
+    totalCount: 0,
+    hasFilter: false,
+  };
+  let lastVirtualRange: VirtualRange | null = null;
+  let lastTableMinWidthPx = 0;
+  let scrollRafId: number | null = null;
 
-// Persistent DOM references (search input stays mounted across re-renders)
-let rootEl: HTMLDivElement | null = null;
-let searchInputEl: HTMLInputElement | null = null;
-let clearBtnEl: HTMLButtonElement | null = null;
-let countEl: HTMLSpanElement | null = null;
-let noticeEl: HTMLDivElement | null = null;
-let tableWrapEl: HTMLDivElement | null = null;
-let tableEl: HTMLTableElement | null = null;
-let colGroupEl: HTMLTableColElement | null = null;
-let theadEl: HTMLTableSectionElement | null = null;
-let tbodyEl: HTMLTableSectionElement | null = null;
-let tfootEl: HTMLTableSectionElement | null = null;
-let resizeObserver: ResizeObserver | null = null;
+  // Persistent DOM references (search input stays mounted across re-renders)
+  let rootEl: HTMLDivElement | null = null;
+  let searchInputEl: HTMLInputElement | null = null;
+  let clearBtnEl: HTMLButtonElement | null = null;
+  let countEl: HTMLSpanElement | null = null;
+  let noticeEl: HTMLDivElement | null = null;
+  let tableWrapEl: HTMLDivElement | null = null;
+  let tableEl: HTMLTableElement | null = null;
+  let colGroupEl: HTMLTableColElement | null = null;
+  let theadEl: HTMLTableSectionElement | null = null;
+  let tbodyEl: HTMLTableSectionElement | null = null;
+  let tfootEl: HTMLTableSectionElement | null = null;
+  let resizeObserver: ResizeObserver | null = null;
 
-// ---------------------------------------------------------------------------
-// Data Loading & Pre-Sorting
-// ---------------------------------------------------------------------------
+  // -------------------------------------------------------------------------
+  // Data Loading & Pre-Sorting
+  // -------------------------------------------------------------------------
 
-/** Marks the dataset as partial whenever a query reports incomplete or truncated results. */
-function trackQueryCompleteness(res: {
-  complete?: boolean;
-  scope?: { truncated?: boolean };
-}): void {
-  if (res.complete === false || res.scope?.truncated === true) {
-    isPartialData = true;
+  /** Marks the dataset as partial whenever a query reports incomplete or truncated results. */
+  function trackQueryCompleteness(res: {
+    complete?: boolean;
+    scope?: { truncated?: boolean };
+  }): void {
+    if (res.complete === false || res.scope?.truncated === true) {
+      isPartialData = true;
+    }
   }
-}
 
-/** Persists local UI state (active sort override and search query) via OAKS host pluginState. */
-function persistPluginState(): void {
-  ctxRef?.setPluginState({
-    ...(sortOverride
-      ? { sortBy: sortOverride.sortBy, sortDirection: sortOverride.sortDirection }
-      : {}),
-    searchQuery,
-  });
-}
+  /** Persists local UI state (active sort override and search query) via OAKS host pluginState. */
+  function persistPluginState(): void {
+    ctxRef?.setPluginState({
+      ...(sortOverride
+        ? { sortBy: sortOverride.sortBy, sortDirection: sortOverride.sortDirection }
+        : {}),
+      searchQuery,
+    });
+  }
 
-/** Loads all people for eager sources or a broad neighborhood for lazy online sources. */
-async function loadData(ctx: OaksPluginContext<'simple'>, focusId: string | null): Promise<void> {
-  await renderCtrl.run(async (token) => {
-    if (isEagerSource) {
-      const res = await ctx.getAll({ signal: token.signal });
+  /** Loads all people for eager sources or a broad neighborhood for lazy online sources. */
+  async function loadData(ctx: OaksPluginContext<'simple'>, focusId: string | null): Promise<void> {
+    await renderCtrl.run(async (token) => {
+      if (isEagerSource) {
+        const res = await ctx.getAll({ signal: token.signal });
+        if (!token.isCurrent() || isDestroyed) return;
+        trackQueryCompleteness(res);
+        loadedData = res.data;
+        rebuildRows();
+        return;
+      }
+
+      if (!focusId) {
+        rebuildRows();
+        return;
+      }
+
+      const [anc, desc, nearby] = await Promise.allSettled([
+        ctx.getAncestors({ personId: focusId, generations: 4 }, { signal: token.signal }),
+        ctx.getDescendants({ personId: focusId, generations: 3 }, { signal: token.signal }),
+        ctx.getPeople(
+          {
+            ids: [focusId],
+            depth: 2,
+            includeParents: true,
+            includeSpouses: true,
+            includeChildren: true,
+            includeSiblings: true,
+          },
+          { signal: token.signal },
+        ),
+      ]);
       if (!token.isCurrent() || isDestroyed) return;
-      trackQueryCompleteness(res);
-      loadedData = res.data;
+
+      const fetched: SimpleData[] = [];
+      if (anc.status === 'fulfilled') {
+        trackQueryCompleteness(anc.value);
+        fetched.push(anc.value.data);
+      }
+      if (desc.status === 'fulfilled') {
+        trackQueryCompleteness(desc.value);
+        fetched.push(desc.value.data);
+      }
+      if (nearby.status === 'fulfilled') {
+        trackQueryCompleteness(nearby.value);
+        fetched.push(nearby.value.data);
+      }
+
+      // Merge into live `loadedData` after awaiting so concurrent `ensurePersonLoaded()`
+      // additions are never overwritten.
+      loadedData = mergeSimpleData(loadedData, ...fetched);
       rebuildRows();
-      return;
-    }
+    });
+  }
 
-    if (!focusId) {
-      loadedData = { individuals: [], families: [] };
-      rebuildRows();
-      return;
-    }
+  /** Ensures a newly selected person on a lazy source is present in `loadedData`. */
+  async function ensurePersonLoaded(
+    ctx: OaksPluginContext<'simple'>,
+    personId: string | null,
+  ): Promise<void> {
+    if (isDestroyed || isEagerSource || !personId) return;
+    if (loadedData.individuals.some((ind) => ind.id === personId)) return;
+    await lookupCtrl.run(async (token) => {
+      try {
+        const res = await ctx.getPeople(
+          {
+            ids: [personId],
+            depth: 1,
+            includeParents: true,
+            includeSpouses: true,
+            includeChildren: true,
+            includeSiblings: true,
+          },
+          { signal: token.signal },
+        );
+        if (!token.isCurrent() || isDestroyed) return;
+        trackQueryCompleteness(res);
+        loadedData = mergeSimpleData(loadedData, res.data);
+        rebuildRows();
+      } catch (err) {
+        if (isCancelledError(err)) return;
+        // ignore transient online lookup errors
+      }
+    });
+  }
 
-    const datasets: SimpleData[] = [loadedData];
-    const [anc, desc, nearby] = await Promise.allSettled([
-      ctx.getAncestors({ personId: focusId, generations: 4 }, { signal: token.signal }),
-      ctx.getDescendants({ personId: focusId, generations: 3 }, { signal: token.signal }),
-      ctx.getPeople(
-        {
-          ids: [focusId],
-          depth: 2,
-          includeParents: true,
-          includeSpouses: true,
-          includeChildren: true,
-          includeSiblings: true,
-        },
-        { signal: token.signal },
-      ),
-    ]);
-    if (!token.isCurrent() || isDestroyed) return;
+  /** Rebuilds `allRows` and `sortedRows` from `loadedData` for the active locale and sort order. */
+  function rebuildRows(): void {
+    allRows = buildPersonRows(loadedData, tr(locale));
+    resortRows();
+  }
 
-    if (anc.status === 'fulfilled') {
-      trackQueryCompleteness(anc.value);
-      datasets.push(anc.value.data);
-    }
-    if (desc.status === 'fulfilled') {
-      trackQueryCompleteness(desc.value);
-      datasets.push(desc.value.data);
-    }
-    if (nearby.status === 'fulfilled') {
-      trackQueryCompleteness(nearby.value);
-      datasets.push(nearby.value.data);
-    }
+  /** Re-sorts `allRows` into `sortedRows` using the active sort field, direction, and locale. */
+  function resortRows(): void {
+    const options = resolveOptions(settings, sortOverride);
+    sortedRows = sortRows(allRows, options.sortBy, options.sortDirection, locale);
+  }
 
-    loadedData = mergeSimpleData(...datasets);
-    rebuildRows();
-  });
-}
+  // -------------------------------------------------------------------------
+  // DOM Mounting & Virtualized Rendering
+  // -------------------------------------------------------------------------
 
-/** Ensures a newly selected person on a lazy source is present in `loadedData`. */
-async function ensurePersonLoaded(
-  ctx: OaksPluginContext<'simple'>,
-  personId: string | null,
-): Promise<void> {
-  if (isDestroyed || isEagerSource || !personId) return;
-  if (loadedData.individuals.some((ind) => ind.id === personId)) return;
-  await lookupCtrl.run(async (token) => {
-    try {
-      const res = await ctx.getPeople(
-        {
-          ids: [personId],
-          depth: 1,
-          includeParents: true,
-          includeSpouses: true,
-          includeChildren: true,
-          includeSiblings: true,
-        },
-        { signal: token.signal },
-      );
-      if (!token.isCurrent() || isDestroyed) return;
-      trackQueryCompleteness(res);
-      loadedData = mergeSimpleData(loadedData, res.data);
-      rebuildRows();
-    } catch (err) {
-      if (isCancelledError(err)) return;
-      // ignore transient online lookup errors
-    }
-  });
-}
+  /** Injects plugin CSS once and updates the active theme attribute on `<html>`. */
+  function injectStyles(): void {
+    if (isDestroyed) return;
+    applyOaksTheme(theme);
+    injectStyle(stylesCss, 'person-list-oaks-style');
+  }
 
-/** Rebuilds `allRows` and `sortedRows` from `loadedData` for the active locale and sort order. */
-function rebuildRows(): void {
-  allRows = buildPersonRows(loadedData, tr(locale));
-  resortRows();
-}
+  /** Creates the persistent DOM skeleton and attaches delegated event handlers once. */
+  function ensureDom(): void {
+    if (isDestroyed || rootEl) return;
+    const mountEl = document.getElementById('app') ?? document.body;
 
-/** Re-sorts `allRows` into `sortedRows` using the active sort field, direction, and locale. */
-function resortRows(): void {
-  const options = resolveOptions(settings, sortOverride);
-  sortedRows = sortRows(allRows, options.sortBy, options.sortDirection, locale);
-}
+    rootEl = document.createElement('div');
+    rootEl.className = 'pl-root';
 
-// ---------------------------------------------------------------------------
-// DOM Mounting & Virtualized Rendering
-// ---------------------------------------------------------------------------
+    const searchBar = document.createElement('div');
+    searchBar.className = 'pl-search-bar';
 
-/** Injects plugin CSS once and updates the active theme attribute on `<html>`. */
-function injectStyles(): void {
-  if (isDestroyed) return;
-  applyOaksTheme(theme);
-  injectStyle(stylesCss, 'person-list-oaks-style');
-}
+    const searchField = document.createElement('div');
+    searchField.className = 'pl-search-field';
+    searchField.innerHTML =
+      '<svg class="pl-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>' +
+      '</svg>';
 
-/** Creates the persistent DOM skeleton and attaches delegated event handlers once. */
-function ensureDom(): void {
-  if (isDestroyed || rootEl) return;
-  const mountEl = document.getElementById('app') ?? document.body;
+    searchInputEl = document.createElement('input');
+    searchInputEl.type = 'text';
+    searchInputEl.className = 'pl-search-input';
+    searchInputEl.autocomplete = 'off';
+    searchInputEl.spellcheck = false;
 
-  rootEl = document.createElement('div');
-  rootEl.className = 'pl-root';
+    clearBtnEl = document.createElement('button');
+    clearBtnEl.type = 'button';
+    clearBtnEl.className = 'pl-search-clear';
+    clearBtnEl.textContent = '×';
 
-  const searchBar = document.createElement('div');
-  searchBar.className = 'pl-search-bar';
+    searchField.appendChild(searchInputEl);
+    searchField.appendChild(clearBtnEl);
 
-  const searchField = document.createElement('div');
-  searchField.className = 'pl-search-field';
-  searchField.innerHTML =
-    '<svg class="pl-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>' +
-    '</svg>';
+    countEl = document.createElement('span');
+    countEl.className = 'pl-count';
 
-  searchInputEl = document.createElement('input');
-  searchInputEl.type = 'text';
-  searchInputEl.className = 'pl-search-input';
-  searchInputEl.autocomplete = 'off';
-  searchInputEl.spellcheck = false;
+    searchBar.appendChild(searchField);
+    searchBar.appendChild(countEl);
 
-  clearBtnEl = document.createElement('button');
-  clearBtnEl.type = 'button';
-  clearBtnEl.className = 'pl-search-clear';
-  clearBtnEl.textContent = '×';
+    noticeEl = document.createElement('div');
+    noticeEl.className = 'pl-notice';
+    noticeEl.setAttribute('role', 'status');
 
-  searchField.appendChild(searchInputEl);
-  searchField.appendChild(clearBtnEl);
+    tableWrapEl = document.createElement('div');
+    tableWrapEl.className = 'pl-table-wrap';
+    tableWrapEl.tabIndex = 0;
 
-  countEl = document.createElement('span');
-  countEl.className = 'pl-count';
+    tableEl = document.createElement('table');
+    tableEl.className = 'pl-table';
+    tableEl.setAttribute('role', 'grid');
 
-  searchBar.appendChild(searchField);
-  searchBar.appendChild(countEl);
+    colGroupEl = document.createElement('colgroup') as HTMLTableColElement;
+    theadEl = document.createElement('thead');
+    tbodyEl = document.createElement('tbody');
+    tfootEl = document.createElement('tfoot');
+    tableEl.appendChild(colGroupEl);
+    tableEl.appendChild(theadEl);
+    tableEl.appendChild(tbodyEl);
+    tableEl.appendChild(tfootEl);
+    tableWrapEl.appendChild(tableEl);
 
-  noticeEl = document.createElement('div');
-  noticeEl.className = 'pl-notice';
-  noticeEl.setAttribute('role', 'status');
+    rootEl.appendChild(searchBar);
+    rootEl.appendChild(noticeEl);
+    rootEl.appendChild(tableWrapEl);
+    mountEl.replaceChildren(rootEl);
 
-  tableWrapEl = document.createElement('div');
-  tableWrapEl.className = 'pl-table-wrap';
-  tableWrapEl.tabIndex = 0;
+    // Virtual scroll listener (throttled to animation frames)
+    tableWrapEl.addEventListener(
+      'scroll',
+      () => {
+        if (scrollRafId !== null) return;
+        scrollRafId = requestAnimationFrame(() => {
+          scrollRafId = null;
+          renderVirtualBody(false);
+        });
+      },
+      { passive: true },
+    );
 
-  tableEl = document.createElement('table');
-  tableEl.className = 'pl-table';
-
-  colGroupEl = document.createElement('colgroup') as HTMLTableColElement;
-  theadEl = document.createElement('thead');
-  tbodyEl = document.createElement('tbody');
-  tfootEl = document.createElement('tfoot');
-  tableEl.appendChild(colGroupEl);
-  tableEl.appendChild(theadEl);
-  tableEl.appendChild(tbodyEl);
-  tableEl.appendChild(tfootEl);
-  tableWrapEl.appendChild(tableEl);
-
-  rootEl.appendChild(searchBar);
-  rootEl.appendChild(noticeEl);
-  rootEl.appendChild(tableWrapEl);
-  mountEl.replaceChildren(rootEl);
-
-  // Virtual scroll listener (throttled to animation frames)
-  tableWrapEl.addEventListener(
-    'scroll',
-    () => {
-      if (scrollRafId !== null) return;
-      scrollRafId = requestAnimationFrame(() => {
-        scrollRafId = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
         renderVirtualBody(false);
       });
-    },
-    { passive: true },
-  );
+      resizeObserver.observe(tableWrapEl);
+    }
 
-  resizeObserver = new ResizeObserver(() => {
-    renderVirtualBody(false);
-  });
-  resizeObserver.observe(tableWrapEl);
-
-  // Search box input & clear handling (O(n) scan over pre-sorted rows + ~40 DOM nodes)
-  searchInputEl.addEventListener('input', () => {
-    searchQuery = searchInputEl?.value ?? '';
-    persistPluginState();
-    updateFilteredList(true, 'auto');
-  });
-
-  searchInputEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && searchQuery) {
-      e.preventDefault();
-      searchQuery = '';
-      if (searchInputEl) searchInputEl.value = '';
+    // Search box input & clear handling (O(n) scan over pre-sorted rows + ~40 DOM nodes)
+    searchInputEl.addEventListener('input', () => {
+      searchQuery = searchInputEl?.value ?? '';
       persistPluginState();
       updateFilteredList(true, 'auto');
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      moveSelectionBy(1);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      moveSelectionBy(-1);
-    } else if (e.key === 'Enter' && selectedPersonId) {
-      e.preventDefault();
-      ctxRef?.setRootPerson(selectedPersonId);
-    }
-  });
+    });
 
-  clearBtnEl.addEventListener('click', () => {
-    searchQuery = '';
-    if (searchInputEl) {
-      searchInputEl.value = '';
-      searchInputEl.focus();
-    }
-    persistPluginState();
-    updateFilteredList(true, 'auto');
-  });
+    searchInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && searchQuery) {
+        e.preventDefault();
+        searchQuery = '';
+        if (searchInputEl) searchInputEl.value = '';
+        persistPluginState();
+        updateFilteredList(true, 'auto');
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        moveSelectionBy(1);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        moveSelectionBy(-1);
+      } else if (e.key === 'Enter' && selectedPersonId) {
+        e.preventDefault();
+        ctxRef?.setRootPerson(selectedPersonId);
+      }
+    });
 
-  // Sort header clicks
-  theadEl.addEventListener('click', (e) => {
-    const btn = (e.target as Element | null)?.closest<HTMLButtonElement>('[data-sort-field]');
-    if (!btn) return;
-    const field = parseSortField(btn.dataset.sortField);
-    const current = resolveOptions(settings, sortOverride);
-    const nextDir: SortDirection =
-      current.sortBy === field && current.sortDirection === 'asc' ? 'desc' : 'asc';
-    sortOverride = { sortBy: field, sortDirection: nextDir };
-    persistPluginState();
-    resortRows();
-    renderFull(true, 'auto');
-  });
+    clearBtnEl.addEventListener('click', () => {
+      searchQuery = '';
+      if (searchInputEl) {
+        searchInputEl.value = '';
+        searchInputEl.focus();
+      }
+      persistPluginState();
+      updateFilteredList(true, 'auto');
+    });
 
-  // Row selection & root action clicks (delegated on both tbody and sticky tfoot)
-  const onRowSectionClick = (e: MouseEvent) => {
-    const rootBtn = (e.target as Element | null)?.closest<HTMLButtonElement>(
-      '[data-root-person-id]',
-    );
-    if (rootBtn?.dataset.rootPersonId) {
-      e.stopPropagation();
-      const pid = rootBtn.dataset.rootPersonId;
+    // Sort header clicks
+    theadEl.addEventListener('click', (e) => {
+      const btn = (e.target as Element | null)?.closest<HTMLButtonElement>('[data-sort-field]');
+      if (!btn) return;
+      const field = parseSortField(btn.dataset.sortField);
+      const current = resolveOptions(settings, sortOverride);
+      const nextDir: SortDirection =
+        current.sortBy === field && current.sortDirection === 'asc' ? 'desc' : 'asc';
+      sortOverride = { sortBy: field, sortDirection: nextDir };
+      persistPluginState();
+      resortRows();
+      renderFull(true, 'auto');
+    });
+
+    // Row selection & root action clicks (delegated on both tbody and sticky tfoot)
+    const onRowSectionClick = (e: MouseEvent) => {
+      const rootBtn = (e.target as Element | null)?.closest<HTMLButtonElement>(
+        '[data-root-person-id]',
+      );
+      if (rootBtn?.dataset.rootPersonId) {
+        e.stopPropagation();
+        const pid = rootBtn.dataset.rootPersonId;
+        selectRowInPlace(pid);
+        ctxRef?.selectPerson(pid);
+        ctxRef?.setRootPerson(pid);
+        return;
+      }
+
+      const row = (e.target as Element | null)?.closest<HTMLTableRowElement>('tr[data-person-id]');
+      const pid = row?.dataset.personId;
+      if (!pid) return;
       selectRowInPlace(pid);
       ctxRef?.selectPerson(pid);
+    };
+
+    const onRowSectionDblClick = (e: MouseEvent) => {
+      if ((e.target as Element | null)?.closest('[data-root-person-id]')) return;
+      const row = (e.target as Element | null)?.closest<HTMLTableRowElement>('tr[data-person-id]');
+      const pid = row?.dataset.personId;
+      if (!pid) return;
+      window.getSelection()?.removeAllRanges();
+      selectRowInPlace(pid);
       ctxRef?.setRootPerson(pid);
-      return;
-    }
+    };
 
-    const row = (e.target as Element | null)?.closest<HTMLTableRowElement>('tr[data-person-id]');
-    const pid = row?.dataset.personId;
-    if (!pid) return;
-    selectRowInPlace(pid);
-    ctxRef?.selectPerson(pid);
-  };
+    tbodyEl.addEventListener('click', onRowSectionClick);
+    tbodyEl.addEventListener('dblclick', onRowSectionDblClick);
+    tfootEl.addEventListener('click', onRowSectionClick);
+    tfootEl.addEventListener('dblclick', onRowSectionDblClick);
 
-  const onRowSectionDblClick = (e: MouseEvent) => {
-    const row = (e.target as Element | null)?.closest<HTMLTableRowElement>('tr[data-person-id]');
-    const pid = row?.dataset.personId;
-    if (!pid) return;
-    window.getSelection()?.removeAllRanges();
-    selectRowInPlace(pid);
-    ctxRef?.setRootPerson(pid);
-  };
-
-  tbodyEl.addEventListener('click', onRowSectionClick);
-  tbodyEl.addEventListener('dblclick', onRowSectionDblClick);
-  tfootEl.addEventListener('click', onRowSectionClick);
-  tfootEl.addEventListener('dblclick', onRowSectionDblClick);
-
-  // Keyboard navigation when table area is focused
-  tableWrapEl.addEventListener('keydown', (e) => {
-    const target = e.target as Element | null;
-    const isInteractiveTarget = Boolean(target?.closest('button, input, a, select, textarea'));
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      moveSelectionBy(1);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      moveSelectionBy(-1);
-    } else if (e.key === 'Enter' && selectedPersonId && !isInteractiveTarget) {
-      e.preventDefault();
-      ctxRef?.setRootPerson(selectedPersonId);
-    } else if (e.key === '/' && searchInputEl && !target?.closest('input, textarea')) {
-      e.preventDefault();
-      searchInputEl.focus();
-      searchInputEl.select();
-    }
-  });
-}
-
-/**
- * Updates selection classes in place on existing `<tr>` DOM nodes so native
- * `dblclick` is never broken by `tbody.innerHTML` replacement between clicks.
- */
-function selectRowInPlace(pid: string): void {
-  selectedPersonId = pid;
-  if (!tbodyEl) return;
-
-  const clickedIsOutside = lastDisplay.outsideFilterSelected?.id === pid;
-  if (!clickedIsOutside && lastDisplay.outsideFilterSelected) {
-    lastDisplay = { ...lastDisplay, outsideFilterSelected: null };
-    if (tfootEl) tfootEl.innerHTML = '';
+    // Keyboard navigation when table area is focused
+    tableWrapEl.addEventListener('keydown', (e) => {
+      const target = e.target as Element | null;
+      const isInteractiveTarget = Boolean(target?.closest('button, input, a, select, textarea'));
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        moveSelectionBy(1);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        moveSelectionBy(-1);
+      } else if (e.key === 'Enter' && selectedPersonId && !isInteractiveTarget) {
+        e.preventDefault();
+        ctxRef?.setRootPerson(selectedPersonId);
+      } else if (e.key === '/' && searchInputEl && !target?.closest('input, textarea')) {
+        e.preventDefault();
+        searchInputEl.focus();
+        searchInputEl.select();
+      }
+    });
   }
 
-  for (const prev of tbodyEl.querySelectorAll<HTMLTableRowElement>('tr.pl-selected')) {
-    if (prev.dataset.personId !== pid) {
-      prev.classList.remove('pl-selected');
-      prev.removeAttribute('aria-selected');
+  /**
+   * Updates selection classes in place on existing `<tr>` DOM nodes so native
+   * `dblclick` is never broken by `tbody.innerHTML` replacement between clicks.
+   */
+  function selectRowInPlace(pid: string): void {
+    selectedPersonId = pid;
+    if (!tbodyEl) return;
+
+    const clickedIsOutside = lastDisplay.outsideFilterSelected?.id === pid;
+    if (!clickedIsOutside && lastDisplay.outsideFilterSelected) {
+      lastDisplay = { ...lastDisplay, outsideFilterSelected: null };
+      if (tfootEl) tfootEl.innerHTML = '';
+    }
+
+    for (const prev of tbodyEl.querySelectorAll<HTMLTableRowElement>('tr.pl-selected')) {
+      if (prev.dataset.personId !== pid) {
+        prev.classList.remove('pl-selected');
+        prev.removeAttribute('aria-selected');
+      }
+    }
+
+    for (const row of tbodyEl.querySelectorAll<HTMLTableRowElement>('tr[data-person-id]')) {
+      if (row.dataset.personId === pid) {
+        row.classList.add('pl-selected');
+        row.setAttribute('aria-selected', 'true');
+        return;
+      }
     }
   }
 
-  for (const row of tbodyEl.querySelectorAll<HTMLTableRowElement>('tr[data-person-id]')) {
-    if (row.dataset.personId === pid) {
-      row.classList.add('pl-selected');
-      row.setAttribute('aria-selected', 'true');
-      return;
+  /** Clamps `scrollTop` to valid bounds and optionally scrolls the selected person into view. */
+  function scrollSelectedIntoView(
+    autoScroll: boolean,
+    scrollBehavior: ScrollBehavior = 'auto',
+  ): void {
+    if (!tableWrapEl) return;
+    const footerHeight = lastDisplay.outsideFilterSelected ? ROW_HEIGHT : 0;
+    const visibleHeight = Math.max(
+      0,
+      tableWrapEl.clientHeight - (theadEl ? theadEl.offsetHeight : 0) - footerHeight,
+    );
+    const maxScrollTop = Math.max(0, lastDisplay.matched.length * ROW_HEIGHT - visibleHeight);
+    if (tableWrapEl.scrollTop > maxScrollTop) {
+      tableWrapEl.scrollTop = maxScrollTop;
+    }
+
+    if (autoScroll) {
+      const rawTargetTop = computeSelectedScrollTop({
+        display: lastDisplay,
+        selectedPersonId,
+        currentScrollTop: tableWrapEl.scrollTop,
+        viewportHeight: tableWrapEl.clientHeight,
+        headerHeight: theadEl ? theadEl.offsetHeight : 0,
+        footerHeight,
+      });
+      if (rawTargetTop !== null) {
+        const targetTop = Math.min(rawTargetTop, maxScrollTop);
+        const effectiveBehavior = resolveScrollBehavior(
+          tableWrapEl.scrollTop,
+          targetTop,
+          scrollBehavior,
+        );
+        if (effectiveBehavior === 'smooth' && typeof tableWrapEl.scrollTo === 'function') {
+          tableWrapEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+        } else {
+          tableWrapEl.scrollTop = targetTop;
+        }
+      }
     }
   }
-}
 
-/** Clamps `scrollTop` to valid bounds and optionally scrolls the selected person into view. */
-function scrollSelectedIntoView(
-  autoScroll: boolean,
-  scrollBehavior: ScrollBehavior = 'auto',
-): void {
-  if (!tableWrapEl) return;
-  const footerHeight = lastDisplay.outsideFilterSelected ? ROW_HEIGHT : 0;
-  const visibleHeight = Math.max(
-    0,
-    tableWrapEl.clientHeight - (theadEl ? theadEl.offsetHeight : 0) - footerHeight,
-  );
-  const maxScrollTop = Math.max(0, lastDisplay.matched.length * ROW_HEIGHT - visibleHeight);
-  if (tableWrapEl.scrollTop > maxScrollTop) {
-    tableWrapEl.scrollTop = maxScrollTop;
+  /** Moves the active selection up or down by `delta` among the currently visible rows without re-filtering. */
+  function moveSelectionBy(delta: number): void {
+    const ordered: PersonRow[] = [...lastDisplay.matched];
+    if (lastDisplay.outsideFilterSelected) {
+      ordered.push(lastDisplay.outsideFilterSelected);
+    }
+    if (ordered.length === 0) return;
+
+    const currentIdx = selectedPersonId ? ordered.findIndex((r) => r.id === selectedPersonId) : -1;
+    const nextIdx =
+      currentIdx === -1
+        ? delta > 0
+          ? 0
+          : ordered.length - 1
+        : Math.max(0, Math.min(ordered.length - 1, currentIdx + delta));
+    const nextRow = ordered[nextIdx];
+    if (!nextRow || nextRow.id === selectedPersonId) return;
+
+    selectedPersonId = nextRow.id;
+    if (lastDisplay.outsideFilterSelected && nextRow.id !== lastDisplay.outsideFilterSelected.id) {
+      lastDisplay = { ...lastDisplay, outsideFilterSelected: null };
+    }
+    ctxRef?.selectPerson(nextRow.id);
+    scrollSelectedIntoView(true, 'auto');
+    renderVirtualBody(true);
   }
 
-  if (autoScroll) {
-    const rawTargetTop = computeSelectedScrollTop({
-      display: lastDisplay,
-      selectedPersonId,
-      currentScrollTop: tableWrapEl.scrollTop,
+  /** Computes and renders only the visible virtual slice of `tbody` (and `tfoot` when forced). */
+  function renderVirtualBody(force: boolean): void {
+    if (isDestroyed || !tbodyEl || !tableWrapEl) return;
+    const options = resolveOptions(settings, sortOverride);
+    const strings = tr(locale);
+
+    const activeEl = document.activeElement;
+    const hadFooterFocus = Boolean(force && activeEl && tfootEl?.contains(activeEl));
+
+    if (force && tfootEl) {
+      tfootEl.innerHTML = renderTableFootHtml({
+        display: lastDisplay,
+        options,
+        rootPersonId,
+        strings,
+      });
+    }
+
+    const range = computeVirtualRange({
+      totalRows: lastDisplay.matched.length,
+      scrollTop: tableWrapEl.scrollTop,
       viewportHeight: tableWrapEl.clientHeight,
       headerHeight: theadEl ? theadEl.offsetHeight : 0,
-      footerHeight,
+      footerHeight: tfootEl ? tfootEl.offsetHeight : 0,
     });
-    if (rawTargetTop !== null) {
-      const targetTop = Math.min(rawTargetTop, maxScrollTop);
-      const effectiveBehavior = resolveScrollBehavior(
-        tableWrapEl.scrollTop,
-        targetTop,
-        scrollBehavior,
-      );
-      if (effectiveBehavior === 'smooth') {
-        tableWrapEl.scrollTo({ top: targetTop, behavior: 'smooth' });
-      } else {
-        tableWrapEl.scrollTop = targetTop;
-      }
-    }
-  }
-}
 
-/** Moves the active selection up or down by `delta` among the currently visible rows without re-filtering. */
-function moveSelectionBy(delta: number): void {
-  const ordered: PersonRow[] = [];
-  if (lastDisplay.outsideFilterSelected) {
-    ordered.push(lastDisplay.outsideFilterSelected);
-  }
-  ordered.push(...lastDisplay.matched);
-  if (ordered.length === 0) return;
-
-  const currentIdx = selectedPersonId ? ordered.findIndex((r) => r.id === selectedPersonId) : -1;
-  const nextIdx =
-    currentIdx === -1
-      ? delta > 0
-        ? 0
-        : ordered.length - 1
-      : Math.max(0, Math.min(ordered.length - 1, currentIdx + delta));
-  const nextRow = ordered[nextIdx];
-  if (!nextRow || nextRow.id === selectedPersonId) return;
-
-  selectedPersonId = nextRow.id;
-  if (lastDisplay.outsideFilterSelected && nextRow.id !== lastDisplay.outsideFilterSelected.id) {
-    lastDisplay = { ...lastDisplay, outsideFilterSelected: null };
-  }
-  ctxRef?.selectPerson(nextRow.id);
-  scrollSelectedIntoView(true, 'auto');
-  renderVirtualBody(true);
-}
-
-/** Computes and renders only the visible virtual slice of `tbody` (and `tfoot` when forced). */
-function renderVirtualBody(force: boolean): void {
-  if (isDestroyed || !tbodyEl || !tableWrapEl) return;
-  const options = resolveOptions(settings, sortOverride);
-  const strings = tr(locale);
-
-  if (force && tfootEl) {
-    tfootEl.innerHTML = renderTableFootHtml({
-      display: lastDisplay,
-      options,
-      rootPersonId,
-      strings,
-    });
-  }
-
-  const range = computeVirtualRange({
-    totalRows: lastDisplay.matched.length,
-    scrollTop: tableWrapEl.scrollTop,
-    viewportHeight: tableWrapEl.clientHeight,
-    headerHeight: theadEl ? theadEl.offsetHeight : 0,
-    footerHeight: tfootEl ? tfootEl.offsetHeight : 0,
-  });
-
-  if (
-    !force &&
-    lastVirtualRange &&
-    lastVirtualRange.startIndex === range.startIndex &&
-    lastVirtualRange.endIndex === range.endIndex &&
-    lastVirtualRange.topSpacerPx === range.topSpacerPx &&
-    lastVirtualRange.bottomSpacerPx === range.bottomSpacerPx
-  ) {
-    return;
-  }
-
-  lastVirtualRange = range;
-  tbodyEl.innerHTML = renderTableBodyHtml({
-    display: lastDisplay,
-    options,
-    selectedPersonId,
-    rootPersonId,
-    strings,
-    virtualRange: range,
-  });
-}
-
-/** Re-filters pre-sorted rows, updates count/clear chrome, and paints only the visible slice. */
-function updateFilteredList(autoScroll: boolean, scrollBehavior: ScrollBehavior = 'auto'): void {
-  if (isDestroyed) return;
-  ensureDom();
-  const strings = tr(locale);
-
-  if (clearBtnEl) {
-    clearBtnEl.classList.toggle('visible', searchQuery.length > 0);
-  }
-
-  lastDisplay = buildDisplayListFromSorted({
-    sortedRows,
-    query: searchQuery,
-    selectedPersonId,
-  });
-
-  if (countEl) {
-    countEl.textContent = lastDisplay.hasFilter
-      ? strings.matchCount(lastDisplay.matched.length, lastDisplay.totalCount)
-      : strings.totalCount(lastDisplay.totalCount);
-  }
-
-  scrollSelectedIntoView(autoScroll, scrollBehavior);
-  renderVirtualBody(true);
-}
-
-/** Updates header, columns, localized chrome, and virtualized body. */
-function renderFull(autoScroll: boolean, scrollBehavior: ScrollBehavior = 'auto'): void {
-  if (isDestroyed) return;
-  ensureDom();
-  injectStyles();
-
-  const strings = tr(locale);
-  const options = resolveOptions(settings, sortOverride);
-
-  if (rootEl) {
-    rootEl.dataset.colorBySex = String(options.colorBySex);
-  }
-  if (searchInputEl) {
-    searchInputEl.placeholder = strings.searchPlaceholder;
-    searchInputEl.setAttribute('aria-label', strings.searchAriaLabel);
-    if (searchInputEl.value !== searchQuery) {
-      searchInputEl.value = searchQuery;
-    }
-  }
-  if (clearBtnEl) {
-    clearBtnEl.title = strings.clearSearch;
-    clearBtnEl.setAttribute('aria-label', strings.clearSearch);
-  }
-  if (noticeEl) {
-    const showNotice = isPartialData && allRows.length > 0 && !noticeDismissed;
-    noticeEl.classList.toggle('visible', showNotice);
-    if (showNotice) {
-      noticeEl.replaceChildren();
-      const textEl = document.createElement('span');
-      textEl.textContent = strings.partialNotice;
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'pl-notice-close';
-      closeBtn.textContent = '×';
-      closeBtn.title = strings.dismissNotice;
-      closeBtn.setAttribute('aria-label', strings.dismissNotice);
-      closeBtn.addEventListener('click', () => {
-        noticeDismissed = true;
-        noticeEl?.classList.remove('visible');
-      });
-      noticeEl.append(textEl, closeBtn);
-    } else {
-      noticeEl.replaceChildren();
-    }
-  }
-  if (colGroupEl && tableEl) {
-    const { colGroupHtml, minWidthPx } = renderColGroupHtml(options.columns);
-    colGroupEl.innerHTML = colGroupHtml;
-    tableEl.style.minWidth = `${minWidthPx}px`;
-  }
-  if (theadEl) {
-    theadEl.innerHTML = renderTableHeadHtml(options, strings);
-  }
-
-  updateFilteredList(autoScroll, scrollBehavior);
-}
-
-// ---------------------------------------------------------------------------
-// OAKS v1 Plugin Lifecycle
-// ---------------------------------------------------------------------------
-
-createPlugin<'simple'>({
-  async onInit(init: InitPayload, ctx) {
-    isDestroyed = false;
-    ctxRef = ctx;
-    locale = init.locale;
-    theme = init.theme;
-    isEagerSource = Boolean(init.sourceInfo?.isEager ?? true);
-    isPartialData = !isEagerSource;
-    treeLabel = init.sourceInfo?.label ?? '';
-    rootPersonId = init.rootPersonId;
-    selectedPersonId = init.selectedPersonId ?? init.rootPersonId;
-    settings = { ...DEFAULT_SETTINGS, ...init.settings };
-    noticeDismissed = false;
-    const saved = init.pluginState as
-      { sortBy?: unknown; sortDirection?: unknown; searchQuery?: unknown } | undefined;
-    sortOverride =
-      saved && (saved.sortBy !== undefined || saved.sortDirection !== undefined)
-        ? {
-            sortBy: parseSortField(saved.sortBy),
-            sortDirection: parseSortDirection(saved.sortDirection),
-          }
-        : null;
-    searchQuery = typeof saved?.searchQuery === 'string' ? saved.searchQuery : '';
-
-    await loadData(ctx, selectedPersonId ?? rootPersonId);
-    if (!isDestroyed) {
-      renderFull(true, 'auto');
-    }
-
-    return {
-      settingsSchema: buildSettingsSchema(locale),
-      supportedExports: ['print-html'] satisfies ExportFormat[],
-    };
-  },
-
-  async onRootPersonChange(personId, ctx) {
-    if (isDestroyed) return;
-    rootPersonId = personId;
-    if (!selectedPersonId) {
-      selectedPersonId = personId;
-    }
-    if (!isEagerSource) {
-      await loadData(ctx, personId);
-      if (!isDestroyed) {
-        renderFull(true, 'smooth');
-      }
-    } else {
-      updateFilteredList(true, 'smooth');
-    }
-  },
-
-  async onSelectedPersonChange(personId, ctx) {
-    if (isDestroyed) return;
-    const unchanged = personId === selectedPersonId;
-    selectedPersonId = personId;
-    if (!isEagerSource) {
-      await ensurePersonLoaded(ctx, personId);
-      if (isDestroyed) return;
-    }
     if (
-      unchanged &&
-      (tbodyEl?.querySelector('tr.pl-selected') || tfootEl?.querySelector('tr.pl-selected'))
+      !force &&
+      lastVirtualRange &&
+      lastVirtualRange.startIndex === range.startIndex &&
+      lastVirtualRange.endIndex === range.endIndex &&
+      lastVirtualRange.topSpacerPx === range.topSpacerPx &&
+      lastVirtualRange.bottomSpacerPx === range.bottomSpacerPx
     ) {
+      if (hadFooterFocus) {
+        tableWrapEl.focus();
+      }
       return;
     }
-    updateFilteredList(true, 'smooth');
-  },
 
-  onSettingsChange(next) {
-    if (isDestroyed) return;
-    settings = { ...settings, ...next };
-    renderFull(true, 'auto');
-  },
-
-  onLocaleChange(nextLocale, ctx) {
-    if (isDestroyed) return;
-    locale = nextLocale;
-    ctx.setSettingsSchema(buildSettingsSchema(locale));
-    rebuildRows();
-    renderFull(false);
-  },
-
-  onThemeChange(nextTheme) {
-    if (isDestroyed) return;
-    theme = nextTheme;
-    injectStyles();
-  },
-
-  async onExport(format) {
-    if (format !== 'print-html') {
-      throw new Error(`Unsupported export format: ${format}`);
-    }
-    const options = resolveOptions(settings, sortOverride);
-    const html = buildPrintHtml({
+    const hadBodyFocus = Boolean(activeEl && tbodyEl.contains(activeEl));
+    lastVirtualRange = range;
+    tbodyEl.innerHTML = renderTableBodyHtml({
       display: lastDisplay,
       options,
-      strings: tr(locale),
-      locale,
-      treeLabel,
-      query: searchQuery,
+      selectedPersonId,
+      rootPersonId,
+      strings,
+      virtualRange: range,
     });
-    return {
-      mimeType: 'text/html',
-      data: html,
-      filename: 'person-list.html',
-    };
-  },
 
-  onDestroy() {
-    isDestroyed = true;
-    renderCtrl.cancel();
-    lookupCtrl.cancel();
-    if (scrollRafId !== null) {
-      cancelAnimationFrame(scrollRafId);
-      scrollRafId = null;
+    if (hadBodyFocus || hadFooterFocus) {
+      tableWrapEl.focus();
     }
-    resizeObserver?.disconnect();
-    resizeObserver = null;
-    const appEl = document.getElementById('app');
-    if (appEl) {
-      appEl.replaceChildren();
-    } else {
-      rootEl?.remove();
+  }
+
+  /** Re-filters pre-sorted rows, updates count/clear chrome, and paints only the visible slice. */
+  function updateFilteredList(autoScroll: boolean, scrollBehavior: ScrollBehavior = 'auto'): void {
+    if (isDestroyed) return;
+    ensureDom();
+    const strings = tr(locale);
+
+    if (clearBtnEl) {
+      clearBtnEl.classList.toggle('visible', searchQuery.length > 0);
     }
-    document.getElementById('person-list-oaks-style')?.remove();
-    rootEl = null;
-    searchInputEl = null;
-    clearBtnEl = null;
-    countEl = null;
-    noticeEl = null;
-    tableWrapEl = null;
-    tableEl = null;
-    colGroupEl = null;
-    theadEl = null;
-    tbodyEl = null;
-    tfootEl = null;
-    ctxRef = null;
-    loadedData = { individuals: [], families: [] };
-    allRows = [];
-    sortedRows = [];
-    lastDisplay = {
-      matched: [],
-      outsideFilterSelected: null,
-      totalCount: 0,
-      hasFilter: false,
-    };
-    lastVirtualRange = null;
-  },
-});
+
+    lastDisplay = buildDisplayListFromSorted({
+      sortedRows,
+      query: searchQuery,
+      selectedPersonId,
+    });
+
+    if (tableEl) {
+      tableEl.style.minWidth =
+        lastDisplay.matched.length === 0 ? '100%' : `${lastTableMinWidthPx}px`;
+    }
+
+    if (countEl) {
+      countEl.textContent = lastDisplay.hasFilter
+        ? strings.matchCount(lastDisplay.matched.length, lastDisplay.totalCount)
+        : strings.totalCount(lastDisplay.totalCount);
+    }
+
+    scrollSelectedIntoView(autoScroll, scrollBehavior);
+    renderVirtualBody(true);
+  }
+
+  /** Updates header, columns, localized chrome, and virtualized body. */
+  function renderFull(autoScroll: boolean, scrollBehavior: ScrollBehavior = 'auto'): void {
+    if (isDestroyed) return;
+    ensureDom();
+    injectStyles();
+
+    const strings = tr(locale);
+    const options = resolveOptions(settings, sortOverride);
+
+    if (rootEl) {
+      rootEl.dataset.colorBySex = String(options.colorBySex);
+    }
+    if (tableEl) {
+      tableEl.setAttribute('aria-label', strings.title);
+    }
+    if (searchInputEl) {
+      searchInputEl.placeholder = strings.searchPlaceholder;
+      searchInputEl.setAttribute('aria-label', strings.searchAriaLabel);
+      if (searchInputEl.value !== searchQuery) {
+        searchInputEl.value = searchQuery;
+      }
+    }
+    if (clearBtnEl) {
+      clearBtnEl.title = strings.clearSearch;
+      clearBtnEl.setAttribute('aria-label', strings.clearSearch);
+    }
+    if (noticeEl) {
+      const showNotice = isPartialData && allRows.length > 0 && !noticeDismissed;
+      noticeEl.classList.toggle('visible', showNotice);
+      if (showNotice) {
+        noticeEl.replaceChildren();
+        const textEl = document.createElement('span');
+        textEl.textContent = strings.partialNotice;
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'pl-notice-close';
+        closeBtn.textContent = '×';
+        closeBtn.title = strings.dismissNotice;
+        closeBtn.setAttribute('aria-label', strings.dismissNotice);
+        closeBtn.addEventListener('click', () => {
+          noticeDismissed = true;
+          noticeEl?.classList.remove('visible');
+        });
+        noticeEl.append(textEl, closeBtn);
+      } else {
+        noticeEl.replaceChildren();
+      }
+    }
+    if (colGroupEl && tableEl) {
+      const { colGroupHtml, minWidthPx } = renderColGroupHtml(options.columns);
+      colGroupEl.innerHTML = colGroupHtml;
+      lastTableMinWidthPx = minWidthPx;
+      tableEl.style.minWidth = `${minWidthPx}px`;
+    }
+    if (theadEl) {
+      theadEl.innerHTML = renderTableHeadHtml(options, strings);
+    }
+
+    updateFilteredList(autoScroll, scrollBehavior);
+  }
+
+  // -------------------------------------------------------------------------
+  // OAKS v1 Plugin Lifecycle
+  // -------------------------------------------------------------------------
+
+  return {
+    async onInit(init: InitPayload, ctx) {
+      isDestroyed = false;
+      ctxRef = ctx;
+      locale = init.locale;
+      theme = init.theme;
+      isEagerSource = Boolean(init.sourceInfo?.isEager ?? true);
+      isPartialData = !isEagerSource;
+      treeLabel = init.sourceInfo?.label ?? '';
+      rootPersonId = init.rootPersonId;
+      selectedPersonId = init.selectedPersonId ?? init.rootPersonId;
+      settings = mergeSettings(DEFAULT_SETTINGS, init.settings);
+      noticeDismissed = false;
+      const saved = init.pluginState as
+        { sortBy?: unknown; sortDirection?: unknown; searchQuery?: unknown } | undefined;
+      sortOverride =
+        saved && (saved.sortBy !== undefined || saved.sortDirection !== undefined)
+          ? {
+              sortBy: parseSortField(saved.sortBy),
+              sortDirection: parseSortDirection(saved.sortDirection),
+            }
+          : null;
+      searchQuery = typeof saved?.searchQuery === 'string' ? saved.searchQuery : '';
+
+      await loadData(ctx, selectedPersonId ?? rootPersonId);
+      if (!isDestroyed) {
+        renderFull(true, 'auto');
+      }
+
+      return {
+        settingsSchema: buildSettingsSchema(locale),
+        supportedExports: ['print-html'] satisfies ExportFormat[],
+      };
+    },
+
+    async onRootPersonChange(personId, ctx) {
+      if (isDestroyed) return;
+      rootPersonId = personId;
+      if (!selectedPersonId) {
+        selectedPersonId = personId;
+      }
+      if (!isEagerSource) {
+        await loadData(ctx, personId);
+        if (!isDestroyed) {
+          renderFull(true, 'smooth');
+        }
+      } else {
+        updateFilteredList(true, 'smooth');
+      }
+    },
+
+    async onSelectedPersonChange(personId, ctx) {
+      if (isDestroyed) return;
+      const unchanged = personId === selectedPersonId;
+      selectedPersonId = personId;
+      if (!isEagerSource) {
+        await ensurePersonLoaded(ctx, personId);
+        if (isDestroyed || selectedPersonId !== personId) return;
+      }
+      if (
+        unchanged &&
+        (tbodyEl?.querySelector('tr.pl-selected') || tfootEl?.querySelector('tr.pl-selected'))
+      ) {
+        return;
+      }
+      updateFilteredList(true, 'smooth');
+    },
+
+    onSettingsChange(next) {
+      if (isDestroyed) return;
+      settings = mergeSettings(DEFAULT_SETTINGS, next);
+      renderFull(true, 'auto');
+    },
+
+    onLocaleChange(nextLocale, ctx) {
+      if (isDestroyed) return;
+      locale = nextLocale;
+      ctx.setSettingsSchema(buildSettingsSchema(locale));
+      rebuildRows();
+      renderFull(false);
+    },
+
+    onThemeChange(nextTheme) {
+      if (isDestroyed) return;
+      theme = nextTheme;
+      injectStyles();
+    },
+
+    async onExport(format) {
+      if (format !== 'print-html') {
+        throw new Error(`Unsupported export format: ${format}`);
+      }
+      const options = resolveOptions(settings, sortOverride);
+      const html = buildPrintHtml({
+        display: lastDisplay,
+        options,
+        strings: tr(locale),
+        locale,
+        treeLabel,
+        query: searchQuery,
+      });
+      return {
+        mimeType: 'text/html',
+        data: html,
+        filename: 'person-list.html',
+      };
+    },
+
+    onDestroy() {
+      isDestroyed = true;
+      renderCtrl.cancel();
+      lookupCtrl.cancel();
+      if (scrollRafId !== null) {
+        cancelAnimationFrame(scrollRafId);
+        scrollRafId = null;
+      }
+      resizeObserver?.disconnect();
+      resizeObserver = null;
+      const appEl = document.getElementById('app');
+      if (appEl) {
+        appEl.replaceChildren();
+      } else {
+        rootEl?.remove();
+      }
+      document.getElementById('person-list-oaks-style')?.remove();
+      rootEl = null;
+      searchInputEl = null;
+      clearBtnEl = null;
+      countEl = null;
+      noticeEl = null;
+      tableWrapEl = null;
+      tableEl = null;
+      colGroupEl = null;
+      theadEl = null;
+      tbodyEl = null;
+      tfootEl = null;
+      ctxRef = null;
+      loadedData = { individuals: [], families: [] };
+      allRows = [];
+      sortedRows = [];
+      lastDisplay = {
+        matched: [],
+        outsideFilterSelected: null,
+        totalCount: 0,
+        hasFilter: false,
+      };
+      lastVirtualRange = null;
+      lastTableMinWidthPx = 0;
+    },
+  };
+}
+
+const isVitest =
+  typeof globalThis !== 'undefined' &&
+  ('__vitest_worker__' in globalThis ||
+    Boolean(
+      (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+        ?.VITEST,
+    ));
+
+if (!isVitest && typeof window !== 'undefined') {
+  createPlugin<'simple'>(createPersonListPluginCallbacks());
+}

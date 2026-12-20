@@ -35,7 +35,6 @@ export interface PersonListStrings {
   qualAbout: string;
   qualBefore: string;
   qualAfter: string;
-  qualBetween: string;
   qualAnd: string;
   monthsShort: readonly string[];
   printSubtitle: (matched: number, total: number, query: string) => string;
@@ -74,7 +73,6 @@ const EN: PersonListStrings = {
   qualAbout: 'abt',
   qualBefore: 'bef',
   qualAfter: 'aft',
-  qualBetween: 'bet',
   qualAnd: '–',
   monthsShort: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
   printSubtitle: (matched, total, query) =>
@@ -122,7 +120,6 @@ const PL: PersonListStrings = {
   qualAbout: 'ok.',
   qualBefore: 'przed',
   qualAfter: 'po',
-  qualBetween: 'między',
   qualAnd: '–',
   monthsShort: ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'],
   printSubtitle: (matched, total, query) =>

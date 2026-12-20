@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.3] - 2026-12-20
+
+### Changed
+
+- Fix async data-merge and selection races on lazy sources, preserve cached profiles when root clears, use `mergeSettings` for default resets, and ignore double-clicks on root action buttons
+- Improve narrow-pane and dark-mode layout: clip overflowing headers, render compact root badges below 420px, center empty states, use theme-aware shadows, and avoid duplicating `fullName` in empty cells
+- Fix keyboard navigation order from the sticky out-of-filter footer, restore table focus across virtual re-renders, add `role="grid"` with localized `aria-label`, and remove unused `qualBetween` i18n key
+- Adopt `@oaksjs/plugin@^0.1.5` and `@oaksjs/devtools@^0.3.1`, export `createPersonListPluginCallbacks()`, and add full OAKS protocol & lifecycle tests
+
 ## [0.2.2] - 2026-12-20
 
 ### Changed
