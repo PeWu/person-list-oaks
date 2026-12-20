@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.2] - 2026-12-20
+
+### Changed
+
+- Sanitize `sex` attributes in HTML/print output, add localized `N.N.` fallback, and cancel in-flight lookups safely on destroy
+- Hide redundant root action on the active root row, add a subtle root badge, and make the actions column sticky in narrow panes
+- Fix `Enter` keydown on focused buttons, move `aria-sort` to `<th>`, add `:focus-visible` outlines, persist search filter, and adopt `@oaksjs/plugin@^0.1.4`
+
 ## [0.2.1] - 2026-12-20
 
 ### Changed

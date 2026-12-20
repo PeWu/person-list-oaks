@@ -2,8 +2,10 @@
  * Printable HTML export helper for `person-list-oaks`.
  */
 
+import { escapeHtml } from '@oaksjs/plugin/helpers';
+import { sanitizeSex } from './data';
 import type { PersonListStrings } from './i18n';
-import { columnCellValue, columnLabel, escapeHtml, resolveVisibleColumns } from './render';
+import { columnLabel, findFirstNameColumn, formatCellValue, resolveVisibleColumns } from './render';
 import type { DisplayList, PersonListOptions } from './types';
 
 /** Generates a standalone printable HTML document for the currently filtered & sorted list. */
@@ -11,11 +13,13 @@ export function buildPrintHtml(params: {
   display: DisplayList;
   options: PersonListOptions;
   strings: PersonListStrings;
+  locale?: string;
   treeLabel: string;
   query: string;
 }): string {
-  const { display, options, strings, treeLabel, query } = params;
+  const { display, options, strings, locale = 'en', treeLabel, query } = params;
   const cols = resolveVisibleColumns(options.columns);
+  const firstNameCol = findFirstNameColumn(cols);
   const heading = treeLabel ? `${treeLabel} — ${strings.title}` : strings.title;
   const subtitle = strings.printSubtitle(display.matched.length, display.totalCount, query.trim());
 
@@ -24,14 +28,17 @@ export function buildPrintHtml(params: {
     .join('');
   const bodyRows = display.matched
     .map((row) => {
-      const cls = options.colorBySex ? ` class="sex-${row.sex}"` : '';
-      const cells = cols.map((col) => `<td>${escapeHtml(columnCellValue(row, col))}</td>`).join('');
+      const safeSex = escapeHtml(sanitizeSex(row.sex));
+      const cls = options.colorBySex ? ` class="sex-${safeSex}"` : '';
+      const cells = cols
+        .map((col) => `<td>${escapeHtml(formatCellValue(row, col, firstNameCol, strings))}</td>`)
+        .join('');
       return `<tr${cls}>${cells}</tr>`;
     })
     .join('');
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${escapeHtml(locale || 'en')}">
 <head>
 <meta charset="utf-8">
 <title>${escapeHtml(heading)}</title>

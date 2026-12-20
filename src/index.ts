@@ -18,7 +18,12 @@ import {
   type SimpleData,
   type ThemeMode,
 } from '@oaksjs/plugin';
-import { createRenderController } from '@oaksjs/plugin/helpers';
+import {
+  applyOaksTheme,
+  createRenderController,
+  injectStyle,
+  isCancelledError,
+} from '@oaksjs/plugin/helpers';
 import { buildDisplayListFromSorted, buildPersonRows, mergeSimpleData, sortRows } from './data';
 import { buildPrintHtml } from './export';
 import { tr } from './i18n';
@@ -51,6 +56,8 @@ let ctxRef: OaksPluginContext<'simple'> | null = null;
 let locale = 'en';
 let theme: ThemeMode = 'light';
 let isEagerSource = true;
+let isPartialData = false;
+let isDestroyed = false;
 let treeLabel = '';
 let rootPersonId: string | null = null;
 let selectedPersonId: string | null = null;
@@ -59,6 +66,7 @@ let sortOverride: { sortBy: SortField; sortDirection: SortDirection } | null = n
 let searchQuery = '';
 let noticeDismissed = false;
 const renderCtrl = createRenderController();
+const lookupCtrl = createRenderController();
 
 let loadedData: SimpleData = { individuals: [], families: [] };
 let allRows: PersonRow[] = [];
@@ -91,12 +99,33 @@ let resizeObserver: ResizeObserver | null = null;
 // Data Loading & Pre-Sorting
 // ---------------------------------------------------------------------------
 
+/** Marks the dataset as partial whenever a query reports incomplete or truncated results. */
+function trackQueryCompleteness(res: {
+  complete?: boolean;
+  scope?: { truncated?: boolean };
+}): void {
+  if (res.complete === false || res.scope?.truncated === true) {
+    isPartialData = true;
+  }
+}
+
+/** Persists local UI state (active sort override and search query) via OAKS host pluginState. */
+function persistPluginState(): void {
+  ctxRef?.setPluginState({
+    ...(sortOverride
+      ? { sortBy: sortOverride.sortBy, sortDirection: sortOverride.sortDirection }
+      : {}),
+    searchQuery,
+  });
+}
+
 /** Loads all people for eager sources or a broad neighborhood for lazy online sources. */
 async function loadData(ctx: OaksPluginContext<'simple'>, focusId: string | null): Promise<void> {
   await renderCtrl.run(async (token) => {
     if (isEagerSource) {
       const res = await ctx.getAll({ signal: token.signal });
-      if (!token.isCurrent()) return;
+      if (!token.isCurrent() || isDestroyed) return;
+      trackQueryCompleteness(res);
       loadedData = res.data;
       rebuildRows();
       return;
@@ -124,11 +153,20 @@ async function loadData(ctx: OaksPluginContext<'simple'>, focusId: string | null
         { signal: token.signal },
       ),
     ]);
-    if (!token.isCurrent()) return;
+    if (!token.isCurrent() || isDestroyed) return;
 
-    if (anc.status === 'fulfilled') datasets.push(anc.value.data);
-    if (desc.status === 'fulfilled') datasets.push(desc.value.data);
-    if (nearby.status === 'fulfilled') datasets.push(nearby.value.data);
+    if (anc.status === 'fulfilled') {
+      trackQueryCompleteness(anc.value);
+      datasets.push(anc.value.data);
+    }
+    if (desc.status === 'fulfilled') {
+      trackQueryCompleteness(desc.value);
+      datasets.push(desc.value.data);
+    }
+    if (nearby.status === 'fulfilled') {
+      trackQueryCompleteness(nearby.value);
+      datasets.push(nearby.value.data);
+    }
 
     loadedData = mergeSimpleData(...datasets);
     rebuildRows();
@@ -140,22 +178,30 @@ async function ensurePersonLoaded(
   ctx: OaksPluginContext<'simple'>,
   personId: string | null,
 ): Promise<void> {
-  if (isEagerSource || !personId) return;
+  if (isDestroyed || isEagerSource || !personId) return;
   if (loadedData.individuals.some((ind) => ind.id === personId)) return;
-  try {
-    const res = await ctx.getPeople({
-      ids: [personId],
-      depth: 1,
-      includeParents: true,
-      includeSpouses: true,
-      includeChildren: true,
-      includeSiblings: true,
-    });
-    loadedData = mergeSimpleData(loadedData, res.data);
-    rebuildRows();
-  } catch {
-    // ignore transient online lookup errors
-  }
+  await lookupCtrl.run(async (token) => {
+    try {
+      const res = await ctx.getPeople(
+        {
+          ids: [personId],
+          depth: 1,
+          includeParents: true,
+          includeSpouses: true,
+          includeChildren: true,
+          includeSiblings: true,
+        },
+        { signal: token.signal },
+      );
+      if (!token.isCurrent() || isDestroyed) return;
+      trackQueryCompleteness(res);
+      loadedData = mergeSimpleData(loadedData, res.data);
+      rebuildRows();
+    } catch (err) {
+      if (isCancelledError(err)) return;
+      // ignore transient online lookup errors
+    }
+  });
 }
 
 /** Rebuilds `allRows` and `sortedRows` from `loadedData` for the active locale and sort order. */
@@ -176,21 +222,14 @@ function resortRows(): void {
 
 /** Injects plugin CSS once and updates the active theme attribute on `<html>`. */
 function injectStyles(): void {
-  const mode: ThemeMode = theme === 'dark' ? 'dark' : 'light';
-  document.documentElement.dataset.theme = mode;
-  document.documentElement.style.colorScheme = mode;
-  let styleEl = document.getElementById('person-list-oaks-style') as HTMLStyleElement | null;
-  if (!styleEl) {
-    styleEl = document.createElement('style');
-    styleEl.id = 'person-list-oaks-style';
-    styleEl.textContent = stylesCss;
-    document.head.appendChild(styleEl);
-  }
+  if (isDestroyed) return;
+  applyOaksTheme(theme);
+  injectStyle(stylesCss, 'person-list-oaks-style');
 }
 
 /** Creates the persistent DOM skeleton and attaches delegated event handlers once. */
 function ensureDom(): void {
-  if (rootEl) return;
+  if (isDestroyed || rootEl) return;
   const mountEl = document.getElementById('app') ?? document.body;
 
   rootEl = document.createElement('div');
@@ -273,6 +312,7 @@ function ensureDom(): void {
   // Search box input & clear handling (O(n) scan over pre-sorted rows + ~40 DOM nodes)
   searchInputEl.addEventListener('input', () => {
     searchQuery = searchInputEl?.value ?? '';
+    persistPluginState();
     updateFilteredList(true, 'auto');
   });
 
@@ -281,6 +321,7 @@ function ensureDom(): void {
       e.preventDefault();
       searchQuery = '';
       if (searchInputEl) searchInputEl.value = '';
+      persistPluginState();
       updateFilteredList(true, 'auto');
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -300,6 +341,7 @@ function ensureDom(): void {
       searchInputEl.value = '';
       searchInputEl.focus();
     }
+    persistPluginState();
     updateFilteredList(true, 'auto');
   });
 
@@ -312,7 +354,7 @@ function ensureDom(): void {
     const nextDir: SortDirection =
       current.sortBy === field && current.sortDirection === 'asc' ? 'desc' : 'asc';
     sortOverride = { sortBy: field, sortDirection: nextDir };
-    ctxRef?.setPluginState(sortOverride);
+    persistPluginState();
     resortRows();
     renderFull(true, 'auto');
   });
@@ -326,6 +368,7 @@ function ensureDom(): void {
       e.stopPropagation();
       const pid = rootBtn.dataset.rootPersonId;
       selectRowInPlace(pid);
+      ctxRef?.selectPerson(pid);
       ctxRef?.setRootPerson(pid);
       return;
     }
@@ -353,16 +396,18 @@ function ensureDom(): void {
 
   // Keyboard navigation when table area is focused
   tableWrapEl.addEventListener('keydown', (e) => {
+    const target = e.target as Element | null;
+    const isInteractiveTarget = Boolean(target?.closest('button, input, a, select, textarea'));
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       moveSelectionBy(1);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       moveSelectionBy(-1);
-    } else if (e.key === 'Enter' && selectedPersonId) {
+    } else if (e.key === 'Enter' && selectedPersonId && !isInteractiveTarget) {
       e.preventDefault();
       ctxRef?.setRootPerson(selectedPersonId);
-    } else if (e.key === '/' && searchInputEl) {
+    } else if (e.key === '/' && searchInputEl && !target?.closest('input, textarea')) {
       e.preventDefault();
       searchInputEl.focus();
       searchInputEl.select();
@@ -400,7 +445,48 @@ function selectRowInPlace(pid: string): void {
   }
 }
 
-/** Moves the active selection up or down by `delta` among the currently visible rows. */
+/** Clamps `scrollTop` to valid bounds and optionally scrolls the selected person into view. */
+function scrollSelectedIntoView(
+  autoScroll: boolean,
+  scrollBehavior: ScrollBehavior = 'auto',
+): void {
+  if (!tableWrapEl) return;
+  const footerHeight = lastDisplay.outsideFilterSelected ? ROW_HEIGHT : 0;
+  const visibleHeight = Math.max(
+    0,
+    tableWrapEl.clientHeight - (theadEl ? theadEl.offsetHeight : 0) - footerHeight,
+  );
+  const maxScrollTop = Math.max(0, lastDisplay.matched.length * ROW_HEIGHT - visibleHeight);
+  if (tableWrapEl.scrollTop > maxScrollTop) {
+    tableWrapEl.scrollTop = maxScrollTop;
+  }
+
+  if (autoScroll) {
+    const rawTargetTop = computeSelectedScrollTop({
+      display: lastDisplay,
+      selectedPersonId,
+      currentScrollTop: tableWrapEl.scrollTop,
+      viewportHeight: tableWrapEl.clientHeight,
+      headerHeight: theadEl ? theadEl.offsetHeight : 0,
+      footerHeight,
+    });
+    if (rawTargetTop !== null) {
+      const targetTop = Math.min(rawTargetTop, maxScrollTop);
+      const effectiveBehavior = resolveScrollBehavior(
+        tableWrapEl.scrollTop,
+        targetTop,
+        scrollBehavior,
+      );
+      if (effectiveBehavior === 'smooth') {
+        tableWrapEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+      } else {
+        tableWrapEl.scrollTop = targetTop;
+      }
+    }
+  }
+}
+
+/** Moves the active selection up or down by `delta` among the currently visible rows without re-filtering. */
 function moveSelectionBy(delta: number): void {
   const ordered: PersonRow[] = [];
   if (lastDisplay.outsideFilterSelected) {
@@ -420,18 +506,27 @@ function moveSelectionBy(delta: number): void {
   if (!nextRow || nextRow.id === selectedPersonId) return;
 
   selectedPersonId = nextRow.id;
+  if (lastDisplay.outsideFilterSelected && nextRow.id !== lastDisplay.outsideFilterSelected.id) {
+    lastDisplay = { ...lastDisplay, outsideFilterSelected: null };
+  }
   ctxRef?.selectPerson(nextRow.id);
-  updateFilteredList(true, 'auto');
+  scrollSelectedIntoView(true, 'auto');
+  renderVirtualBody(true);
 }
 
 /** Computes and renders only the visible virtual slice of `tbody` (and `tfoot` when forced). */
 function renderVirtualBody(force: boolean): void {
-  if (!tbodyEl || !tableWrapEl) return;
+  if (isDestroyed || !tbodyEl || !tableWrapEl) return;
   const options = resolveOptions(settings, sortOverride);
   const strings = tr(locale);
 
   if (force && tfootEl) {
-    tfootEl.innerHTML = renderTableFootHtml({ display: lastDisplay, options, strings });
+    tfootEl.innerHTML = renderTableFootHtml({
+      display: lastDisplay,
+      options,
+      rootPersonId,
+      strings,
+    });
   }
 
   const range = computeVirtualRange({
@@ -458,6 +553,7 @@ function renderVirtualBody(force: boolean): void {
     display: lastDisplay,
     options,
     selectedPersonId,
+    rootPersonId,
     strings,
     virtualRange: range,
   });
@@ -465,6 +561,7 @@ function renderVirtualBody(force: boolean): void {
 
 /** Re-filters pre-sorted rows, updates count/clear chrome, and paints only the visible slice. */
 function updateFilteredList(autoScroll: boolean, scrollBehavior: ScrollBehavior = 'auto'): void {
+  if (isDestroyed) return;
   ensureDom();
   const strings = tr(locale);
 
@@ -484,49 +581,13 @@ function updateFilteredList(autoScroll: boolean, scrollBehavior: ScrollBehavior 
       : strings.totalCount(lastDisplay.totalCount);
   }
 
-  const footerHeight = lastDisplay.outsideFilterSelected ? ROW_HEIGHT : 0;
-
-  let maxScrollTop = 0;
-  if (tableWrapEl) {
-    const visibleHeight = Math.max(
-      0,
-      tableWrapEl.clientHeight - (theadEl ? theadEl.offsetHeight : 0) - footerHeight,
-    );
-    maxScrollTop = Math.max(0, lastDisplay.matched.length * ROW_HEIGHT - visibleHeight);
-    if (tableWrapEl.scrollTop > maxScrollTop) {
-      tableWrapEl.scrollTop = maxScrollTop;
-    }
-  }
-
-  if (autoScroll && tableWrapEl) {
-    const rawTargetTop = computeSelectedScrollTop({
-      display: lastDisplay,
-      selectedPersonId,
-      currentScrollTop: tableWrapEl.scrollTop,
-      viewportHeight: tableWrapEl.clientHeight,
-      headerHeight: theadEl ? theadEl.offsetHeight : 0,
-      footerHeight,
-    });
-    if (rawTargetTop !== null) {
-      const targetTop = Math.min(rawTargetTop, maxScrollTop);
-      const effectiveBehavior = resolveScrollBehavior(
-        tableWrapEl.scrollTop,
-        targetTop,
-        scrollBehavior,
-      );
-      if (effectiveBehavior === 'smooth') {
-        tableWrapEl.scrollTo({ top: targetTop, behavior: 'smooth' });
-      } else {
-        tableWrapEl.scrollTop = targetTop;
-      }
-    }
-  }
-
+  scrollSelectedIntoView(autoScroll, scrollBehavior);
   renderVirtualBody(true);
 }
 
 /** Updates header, columns, localized chrome, and virtualized body. */
 function renderFull(autoScroll: boolean, scrollBehavior: ScrollBehavior = 'auto'): void {
+  if (isDestroyed) return;
   ensureDom();
   injectStyles();
 
@@ -539,13 +600,16 @@ function renderFull(autoScroll: boolean, scrollBehavior: ScrollBehavior = 'auto'
   if (searchInputEl) {
     searchInputEl.placeholder = strings.searchPlaceholder;
     searchInputEl.setAttribute('aria-label', strings.searchAriaLabel);
+    if (searchInputEl.value !== searchQuery) {
+      searchInputEl.value = searchQuery;
+    }
   }
   if (clearBtnEl) {
     clearBtnEl.title = strings.clearSearch;
     clearBtnEl.setAttribute('aria-label', strings.clearSearch);
   }
   if (noticeEl) {
-    const showNotice = !isEagerSource && allRows.length > 0 && !noticeDismissed;
+    const showNotice = isPartialData && allRows.length > 0 && !noticeDismissed;
     noticeEl.classList.toggle('visible', showNotice);
     if (showNotice) {
       noticeEl.replaceChildren();
@@ -584,16 +648,19 @@ function renderFull(autoScroll: boolean, scrollBehavior: ScrollBehavior = 'auto'
 
 createPlugin<'simple'>({
   async onInit(init: InitPayload, ctx) {
+    isDestroyed = false;
     ctxRef = ctx;
     locale = init.locale;
     theme = init.theme;
     isEagerSource = Boolean(init.sourceInfo?.isEager ?? true);
+    isPartialData = !isEagerSource;
     treeLabel = init.sourceInfo?.label ?? '';
     rootPersonId = init.rootPersonId;
     selectedPersonId = init.selectedPersonId ?? init.rootPersonId;
     settings = { ...DEFAULT_SETTINGS, ...init.settings };
     noticeDismissed = false;
-    const saved = init.pluginState as { sortBy?: unknown; sortDirection?: unknown } | undefined;
+    const saved = init.pluginState as
+      { sortBy?: unknown; sortDirection?: unknown; searchQuery?: unknown } | undefined;
     sortOverride =
       saved && (saved.sortBy !== undefined || saved.sortDirection !== undefined)
         ? {
@@ -601,9 +668,12 @@ createPlugin<'simple'>({
             sortDirection: parseSortDirection(saved.sortDirection),
           }
         : null;
+    searchQuery = typeof saved?.searchQuery === 'string' ? saved.searchQuery : '';
 
     await loadData(ctx, selectedPersonId ?? rootPersonId);
-    renderFull(true, 'auto');
+    if (!isDestroyed) {
+      renderFull(true, 'auto');
+    }
 
     return {
       settingsSchema: buildSettingsSchema(locale),
@@ -612,23 +682,28 @@ createPlugin<'simple'>({
   },
 
   async onRootPersonChange(personId, ctx) {
+    if (isDestroyed) return;
     rootPersonId = personId;
     if (!selectedPersonId) {
       selectedPersonId = personId;
     }
     if (!isEagerSource) {
       await loadData(ctx, personId);
-      renderFull(true, 'smooth');
+      if (!isDestroyed) {
+        renderFull(true, 'smooth');
+      }
     } else {
       updateFilteredList(true, 'smooth');
     }
   },
 
   async onSelectedPersonChange(personId, ctx) {
+    if (isDestroyed) return;
     const unchanged = personId === selectedPersonId;
     selectedPersonId = personId;
     if (!isEagerSource) {
       await ensurePersonLoaded(ctx, personId);
+      if (isDestroyed) return;
     }
     if (
       unchanged &&
@@ -640,19 +715,13 @@ createPlugin<'simple'>({
   },
 
   onSettingsChange(next) {
-    const prevSortBy = parseSortField(settings.sortBy);
-    const prevSortDir = parseSortDirection(settings.sortDirection);
+    if (isDestroyed) return;
     settings = { ...settings, ...next };
-    const nextSortBy = parseSortField(settings.sortBy);
-    const nextSortDir = parseSortDirection(settings.sortDirection);
-    if (nextSortBy !== prevSortBy || nextSortDir !== prevSortDir) {
-      sortOverride = null;
-      resortRows();
-    }
     renderFull(true, 'auto');
   },
 
   onLocaleChange(nextLocale, ctx) {
+    if (isDestroyed) return;
     locale = nextLocale;
     ctx.setSettingsSchema(buildSettingsSchema(locale));
     rebuildRows();
@@ -660,6 +729,7 @@ createPlugin<'simple'>({
   },
 
   onThemeChange(nextTheme) {
+    if (isDestroyed) return;
     theme = nextTheme;
     injectStyles();
   },
@@ -673,6 +743,7 @@ createPlugin<'simple'>({
       display: lastDisplay,
       options,
       strings: tr(locale),
+      locale,
       treeLabel,
       query: searchQuery,
     });
@@ -684,14 +755,43 @@ createPlugin<'simple'>({
   },
 
   onDestroy() {
+    isDestroyed = true;
     renderCtrl.cancel();
+    lookupCtrl.cancel();
     if (scrollRafId !== null) {
       cancelAnimationFrame(scrollRafId);
       scrollRafId = null;
     }
     resizeObserver?.disconnect();
     resizeObserver = null;
+    const appEl = document.getElementById('app');
+    if (appEl) {
+      appEl.replaceChildren();
+    } else {
+      rootEl?.remove();
+    }
+    document.getElementById('person-list-oaks-style')?.remove();
     rootEl = null;
+    searchInputEl = null;
+    clearBtnEl = null;
+    countEl = null;
+    noticeEl = null;
+    tableWrapEl = null;
+    tableEl = null;
+    colGroupEl = null;
+    theadEl = null;
+    tbodyEl = null;
+    tfootEl = null;
     ctxRef = null;
+    loadedData = { individuals: [], families: [] };
+    allRows = [];
+    sortedRows = [];
+    lastDisplay = {
+      matched: [],
+      outsideFilterSelected: null,
+      totalCount: 0,
+      hasFilter: false,
+    };
+    lastVirtualRange = null;
   },
 });

@@ -8,8 +8,6 @@ import type { PersonListOptions, SortDirection, SortField } from './types';
 
 /** Default plugin settings values matching `buildSettingsSchema`. */
 export const DEFAULT_SETTINGS: SettingsValues = {
-  sortBy: 'lastName',
-  sortDirection: 'asc',
   showLastName: true,
   showFirstName: true,
   showBirthDate: true,
@@ -101,8 +99,8 @@ export function resolveOptions(
   sortOverride?: { sortBy: SortField; sortDirection: SortDirection } | null,
 ): PersonListOptions {
   return {
-    sortBy: sortOverride?.sortBy ?? parseSortField(settings.sortBy),
-    sortDirection: sortOverride?.sortDirection ?? parseSortDirection(settings.sortDirection),
+    sortBy: sortOverride?.sortBy ?? 'lastName',
+    sortDirection: sortOverride?.sortDirection ?? 'asc',
     columns: {
       lastName: Boolean(settings.showLastName ?? true),
       firstName: Boolean(settings.showFirstName ?? true),

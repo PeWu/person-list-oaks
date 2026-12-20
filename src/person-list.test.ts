@@ -4,12 +4,15 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { SimpleData } from '@oaksjs/plugin';
+import type { Sex, SimpleData, SimpleIndividual } from '@oaksjs/plugin';
+import manifest from '../manifest.json';
 import {
   buildDisplayList,
   buildDisplayListFromSorted,
   buildPersonRows,
+  extractPersonRow,
   normalizeSearchText,
+  sanitizeSex,
   sortRows,
 } from './data';
 import { buildPrintHtml } from './export';
@@ -25,7 +28,8 @@ import {
   ROW_HEIGHT,
   SMOOTH_SCROLL_MAX_ROWS,
 } from './render';
-import { DEFAULT_SETTINGS, resolveOptions } from './schema';
+import { buildSettingsSchema, DEFAULT_SETTINGS, resolveOptions } from './schema';
+import type { PersonRow } from './types';
 
 function buildSampleData(): SimpleData {
   return {
@@ -321,5 +325,276 @@ describe('person-list-oaks', () => {
 
     expect(resolveScrollBehavior(0, 5 * ROW_HEIGHT, 'auto')).toBe('auto');
     expect(resolveScrollBehavior(0, 5 * ROW_HEIGHT, 'instant')).toBe('instant');
+  });
+
+  it('sanitizes and escapes untrusted row.sex values in table rows and printable HTML export', () => {
+    const strings = tr('en');
+    const maliciousSex = '" onclick="alert(1)' as unknown as Sex;
+
+    expect(sanitizeSex('M')).toBe('M');
+    expect(sanitizeSex('F')).toBe('F');
+    expect(sanitizeSex('X')).toBe('X');
+    expect(sanitizeSex('U')).toBe('U');
+    expect(sanitizeSex(maliciousSex)).toBe('U');
+    expect(sanitizeSex(undefined)).toBe('U');
+
+    // Via extractPersonRow
+    const extracted = extractPersonRow(
+      {
+        id: 'I99',
+        name: { given: 'Test', surname: 'User', full: 'Test User' },
+        sex: maliciousSex,
+        famc: [],
+        fams: [],
+        mediaIds: [],
+      },
+      strings,
+    );
+    expect(extracted.sex).toBe('U');
+
+    // Even if a PersonRow object is constructed directly with an untrusted sex string
+    const rawRow: PersonRow = {
+      ...extracted,
+      sex: maliciousSex,
+    };
+    const display = {
+      matched: [rawRow],
+      outsideFilterSelected: rawRow,
+      totalCount: 1,
+      hasFilter: true,
+    };
+    const options = resolveOptions(DEFAULT_SETTINGS);
+
+    const bodyHtml = renderTableBodyHtml({
+      display,
+      options,
+      selectedPersonId: null,
+      strings,
+    });
+    expect(bodyHtml).toContain('data-sex="U"');
+    expect(bodyHtml).not.toContain('onclick=');
+
+    const footHtml = renderTableFootHtml({ display, options, strings });
+    expect(footHtml).toContain('data-sex="U"');
+    expect(footHtml).not.toContain('onclick=');
+
+    const printHtml = buildPrintHtml({
+      display,
+      options,
+      strings,
+      locale: 'en',
+      treeLabel: 'Tree',
+      query: '',
+    });
+    expect(printHtml).toContain('class="sex-U"');
+    expect(printHtml).not.toContain('onclick=');
+  });
+
+  it('guards missing person.name and renders localized N.N. fallback instead of blank cells or raw IDs', () => {
+    const strings = tr('en');
+    const unnamedMissingName = {
+      id: '@I404@',
+      name: undefined,
+      sex: 'U',
+      famc: [],
+      fams: [],
+      mediaIds: [],
+    } as unknown as SimpleIndividual;
+    const unnamedEmptyName: SimpleIndividual = {
+      id: '@I405@',
+      name: { given: '', surname: '', full: '' },
+      sex: 'U',
+      famc: [],
+      fams: [],
+      mediaIds: [],
+    };
+
+    const row1 = extractPersonRow(unnamedMissingName, strings);
+    const row2 = extractPersonRow(unnamedEmptyName, strings);
+
+    expect(row1.fullName).toBe('N.N.');
+    expect(row1.firstName).toBe('');
+    expect(row1.lastName).toBe('');
+    expect(row2.fullName).toBe('N.N.');
+
+    const display = buildDisplayList({
+      allRows: [row1, row2],
+      query: '',
+      selectedPersonId: null,
+      sortBy: 'lastName',
+      sortDirection: 'asc',
+      locale: 'en',
+    });
+
+    // Default columns: N.N. appears in first name column (lastName), never raw ID in cell text
+    const defaultOptions = resolveOptions(DEFAULT_SETTINGS);
+    const bodyHtml = renderTableBodyHtml({
+      display,
+      options: defaultOptions,
+      selectedPersonId: null,
+      strings,
+    });
+    expect(bodyHtml).toContain('>N.N.</td>');
+    expect(bodyHtml).not.toContain('>@I404@<');
+    expect(bodyHtml).not.toContain('>@I405@<');
+
+    // When lastName is hidden, N.N. appears in firstName column
+    const firstOnlyOptions = resolveOptions({ ...DEFAULT_SETTINGS, showLastName: false });
+    const firstOnlyHtml = renderTableBodyHtml({
+      display,
+      options: firstOnlyOptions,
+      selectedPersonId: null,
+      strings,
+    });
+    expect(firstOnlyHtml).toContain('>N.N.</td>');
+
+    // Printable HTML export also shows N.N.
+    const printHtml = buildPrintHtml({
+      display,
+      options: defaultOptions,
+      strings,
+      locale: 'en',
+      treeLabel: 'Tree',
+      query: '',
+    });
+    expect(printHtml).toContain('<td>N.N.</td>');
+  });
+
+  it('uses rootPersonId to hide redundant root button and display a neutral root badge', () => {
+    const strings = tr('en');
+    const rows = buildPersonRows(buildSampleData(), strings);
+    const display = buildDisplayList({
+      allRows: rows,
+      query: '',
+      selectedPersonId: 'I2',
+      sortBy: 'lastName',
+      sortDirection: 'asc',
+      locale: 'en',
+    });
+    const options = resolveOptions(DEFAULT_SETTINGS);
+
+    const bodyHtml = renderTableBodyHtml({
+      display,
+      options,
+      selectedPersonId: 'I2',
+      rootPersonId: 'I1',
+      strings,
+    });
+
+    // Root row I1 has data-root="true", root badge, and no root action button
+    expect(bodyHtml).toContain('data-person-id="I1" data-sex="F" data-root="true"');
+    expect(bodyHtml).toContain(`class="pl-root-badge"`);
+    expect(bodyHtml).toContain(`>${strings.currentRootBadge}</span>`);
+    expect(bodyHtml).not.toContain('data-root-person-id="I1"');
+
+    // Non-root row I2 still has the root action button
+    expect(bodyHtml).toContain('data-root-person-id="I2"');
+
+    // Outside-filter sticky footer row also hides root button and shows badge when it is the root
+    const filteredDisplay = buildDisplayList({
+      allRows: rows,
+      query: 'paris',
+      selectedPersonId: 'I1',
+      sortBy: 'lastName',
+      sortDirection: 'asc',
+      locale: 'en',
+    });
+    const footHtml = renderTableFootHtml({
+      display: filteredDisplay,
+      options,
+      rootPersonId: 'I1',
+      strings,
+    });
+    expect(footHtml).toContain('data-root="true"');
+    expect(footHtml).toContain('class="pl-root-badge"');
+    expect(footHtml).not.toContain('data-root-person-id="I1"');
+  });
+
+  it('places aria-sort on <th> elements and gives the actions header a localized aria-label', () => {
+    const enStrings = tr('en');
+    const plStrings = tr('pl');
+    const options = resolveOptions(DEFAULT_SETTINGS, {
+      sortBy: 'birthDate',
+      sortDirection: 'desc',
+    });
+
+    const headEn = renderTableHeadHtml(options, enStrings);
+    expect(headEn).toContain('<th scope="col" aria-sort="descending">');
+    expect(headEn).toContain('<th scope="col" aria-sort="none">');
+    expect(headEn).not.toMatch(/<button[^>]+aria-sort=/);
+    expect(headEn).toContain(
+      `<th scope="col" class="pl-col-actions" aria-label="${enStrings.colActions}"></th>`,
+    );
+
+    const headPl = renderTableHeadHtml(options, plStrings);
+    expect(headPl).toContain(
+      `<th scope="col" class="pl-col-actions" aria-label="${plStrings.colActions}"></th>`,
+    );
+  });
+
+  it('sets and escapes the lang attribute in printable HTML export', () => {
+    const strings = tr('pl');
+    const rows = buildPersonRows(buildSampleData(), strings);
+    const display = buildDisplayList({
+      allRows: rows,
+      query: '',
+      selectedPersonId: null,
+      sortBy: 'lastName',
+      sortDirection: 'asc',
+      locale: 'pl',
+    });
+    const options = resolveOptions(DEFAULT_SETTINGS);
+
+    const plHtml = buildPrintHtml({
+      display,
+      options,
+      strings,
+      locale: 'pl',
+      treeLabel: 'Drzewo',
+      query: '',
+    });
+    expect(plHtml).toContain('<html lang="pl">');
+
+    const escapedLocaleHtml = buildPrintHtml({
+      display,
+      options,
+      strings: tr('en'),
+      locale: 'en" onclick="alert(1)',
+      treeLabel: 'Tree',
+      query: '',
+    });
+    expect(escapedLocaleHtml).toContain('<html lang="en&quot; onclick=&quot;alert(1)">');
+  });
+
+  it('maintains EN/PL i18n parity with manifest.json', () => {
+    const en = tr('en');
+    const pl = tr('pl');
+
+    expect(en.title).toBe(manifest.title);
+    expect(pl.title).toBe(manifest.locales.pl.title);
+    expect(Object.keys(en).sort()).toEqual(Object.keys(pl).sort());
+    expect(en.monthsShort).toHaveLength(12);
+    expect(pl.monthsShort).toHaveLength(12);
+  });
+
+  it('builds localized settings schema aligned with DEFAULT_SETTINGS', () => {
+    const enSchema = buildSettingsSchema('en');
+    const plSchema = buildSettingsSchema('pl');
+
+    expect(enSchema.sections.map((s) => s.id)).toEqual(['columns', 'appearance']);
+    expect(plSchema.sections.map((s) => s.id)).toEqual(['columns', 'appearance']);
+
+    const schemaKeys = enSchema.sections.flatMap((s) => s.fields.map((f) => f.key)).sort();
+    expect(schemaKeys).toEqual(Object.keys(DEFAULT_SETTINGS).sort());
+    expect(schemaKeys).not.toContain('sortBy');
+    expect(schemaKeys).not.toContain('sortDirection');
+
+    for (const section of enSchema.sections) {
+      for (const field of section.fields) {
+        expect(DEFAULT_SETTINGS[field.key]).toBe(field.default);
+      }
+    }
+    expect(plSchema.sections[0]?.title).toBe('Kolumny');
+    expect(plSchema.sections[1]?.title).toBe('Wygląd');
   });
 });

@@ -16,6 +16,10 @@ export interface PersonListStrings {
   colDeathDate: string;
   colDeathPlace: string;
   colNameFallback: string;
+  colActions: string;
+  unnamedPerson: string;
+  currentRootBadge: string;
+  currentRootTitle: string;
   outsideFilterBadge: string;
   outsideFilterTitle: string;
   setRootAction: string;
@@ -25,13 +29,8 @@ export interface PersonListStrings {
   dismissNotice: string;
   sortAscTitle: (col: string) => string;
   sortDescTitle: (col: string) => string;
-  sectionSort: string;
   sectionColumns: string;
   sectionAppearance: string;
-  fieldSortBy: string;
-  fieldSortDirection: string;
-  sortAsc: string;
-  sortDesc: string;
   fieldColorBySex: string;
   qualAbout: string;
   qualBefore: string;
@@ -56,22 +55,21 @@ const EN: PersonListStrings = {
   colDeathDate: 'Death date',
   colDeathPlace: 'Death place',
   colNameFallback: 'Name',
+  colActions: 'Actions',
+  unnamedPerson: 'N.N.',
+  currentRootBadge: 'Root',
+  currentRootTitle: 'Current root person in the chart',
   outsideFilterBadge: 'Not in filter',
   outsideFilterTitle: 'Currently selected person does not match the active filter',
   setRootAction: 'Show chart for this person',
   noPeople: 'No people to display.',
   noMatches: 'No people match your filter.',
-  partialNotice: 'Showing loaded profiles only (online source).',
+  partialNotice: 'Showing loaded profiles only (partial dataset).',
   dismissNotice: 'Dismiss',
   sortAscTitle: (col) => `Sort by ${col} (ascending)`,
   sortDescTitle: (col) => `Sort by ${col} (descending)`,
-  sectionSort: 'Sorting',
   sectionColumns: 'Columns',
   sectionAppearance: 'Appearance',
-  fieldSortBy: 'Sort by',
-  fieldSortDirection: 'Sort order',
-  sortAsc: 'Ascending',
-  sortDesc: 'Descending',
   fieldColorBySex: 'Color-code by sex',
   qualAbout: 'abt',
   qualBefore: 'bef',
@@ -105,22 +103,21 @@ const PL: PersonListStrings = {
   colDeathDate: 'Data zm.',
   colDeathPlace: 'Miejsce zm.',
   colNameFallback: 'Osoba',
+  colActions: 'Akcje',
+  unnamedPerson: 'N.N.',
+  currentRootBadge: 'Główna',
+  currentRootTitle: 'Aktualna osoba główna na wykresie',
   outsideFilterBadge: 'Poza filtrem',
   outsideFilterTitle: 'Aktualnie wybrana osoba nie pasuje do aktywnego filtra',
   setRootAction: 'Ustaw jako osobę główną',
   noPeople: 'Brak osób do wyświetlenia.',
   noMatches: 'Brak osób pasujących do filtra.',
-  partialNotice: 'Pokazano tylko wczytane profile (źródło online).',
+  partialNotice: 'Pokazano tylko wczytane profile (częściowy zestaw danych).',
   dismissNotice: 'Zamknij',
   sortAscTitle: (col) => `Sortuj według: ${col} (rosnąco)`,
   sortDescTitle: (col) => `Sortuj według: ${col} (malejąco)`,
-  sectionSort: 'Sortowanie',
   sectionColumns: 'Kolumny',
   sectionAppearance: 'Wygląd',
-  fieldSortBy: 'Sortuj według',
-  fieldSortDirection: 'Kolejność',
-  sortAsc: 'Rosnąco',
-  sortDesc: 'Malejąco',
   fieldColorBySex: 'Koloruj według płci',
   qualAbout: 'ok.',
   qualBefore: 'przed',

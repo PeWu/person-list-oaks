@@ -2,6 +2,8 @@
  * Virtualized DOM table rendering and sticky-aware auto-scroll helpers for `person-list-oaks`.
  */
 
+import { escapeHtml } from '@oaksjs/plugin/helpers';
+import { sanitizeSex } from './data';
 import type { PersonListStrings } from './i18n';
 import type { ColumnKey, DisplayList, PersonListOptions, PersonRow, SortField } from './types';
 
@@ -49,14 +51,29 @@ export interface VirtualRange {
   bottomSpacerPx: number;
 }
 
-/** Escapes special HTML characters for safe markup interpolation. */
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+/** Returns true when a person has neither a given name nor a surname. */
+export function isUnnamedRow(row: PersonRow): boolean {
+  return !row.lastName && !row.firstName;
+}
+
+/** Returns the first visible name column in `cols`, if any. */
+export function findFirstNameColumn(
+  cols: readonly (ColumnKey | 'fullName')[],
+): ColumnKey | 'fullName' | undefined {
+  return cols.find((col) => col === 'lastName' || col === 'firstName' || col === 'fullName');
+}
+
+/** Returns the display cell text for a row/column, substituting localized `N.N.` for unnamed people. */
+export function formatCellValue(
+  row: PersonRow,
+  col: ColumnKey | 'fullName',
+  firstNameCol: ColumnKey | 'fullName' | undefined,
+  strings: PersonListStrings,
+): string {
+  if (col === firstNameCol && isUnnamedRow(row)) {
+    return strings.unnamedPerson;
+  }
+  return columnCellValue(row, col);
 }
 
 /** Returns the active columns in display order (falling back to a full-name column if all are hidden). */
@@ -154,15 +171,17 @@ export function renderTableHeadHtml(
         ? strings.sortDescTitle(label)
         : strings.sortAscTitle(label);
     return (
-      `<th scope="col">` +
-      `<button type="button" class="pl-sort-btn" data-sort-field="${sortField}" aria-sort="${ariaSort}" title="${escapeHtml(nextTitle)}">` +
+      `<th scope="col" aria-sort="${ariaSort}">` +
+      `<button type="button" class="pl-sort-btn" data-sort-field="${sortField}" title="${escapeHtml(nextTitle)}">` +
       `<span>${escapeHtml(label)}</span>` +
       `<span class="pl-sort-icon" aria-hidden="true">${icon}</span>` +
       `</button>` +
       `</th>`
     );
   });
-  cells.push('<th scope="col" class="pl-col-actions" aria-label=""></th>');
+  cells.push(
+    `<th scope="col" class="pl-col-actions" aria-label="${escapeHtml(strings.colActions)}"></th>`,
+  );
   return `<tr>${cells.join('')}</tr>`;
 }
 
@@ -250,28 +269,49 @@ function renderPersonRowHtml(params: {
   row: PersonRow;
   cols: Array<ColumnKey | 'fullName'>;
   isSelected: boolean;
+  isRoot: boolean;
   isOutsideFilter: boolean;
   strings: PersonListStrings;
 }): string {
-  const { row, cols, isSelected, isOutsideFilter, strings } = params;
+  const { row, cols, isSelected, isRoot, isOutsideFilter, strings } = params;
   const classes = ['pl-row'];
   if (isSelected) classes.push('pl-selected');
+  if (isRoot) classes.push('pl-root-person');
   if (isOutsideFilter) classes.push('pl-outside-filter');
 
+  const firstNameCol = findFirstNameColumn(cols);
+  const unnamed = isUnnamedRow(row);
+
   const tds = cols.map((col, idx) => {
-    const val = columnCellValue(row, col);
+    const val = formatCellValue(row, col, firstNameCol, strings);
     const escaped = escapeHtml(val);
     const isDate = col === 'birthDate' || col === 'deathDate';
     const isPlace = col === 'birthPlace' || col === 'deathPlace';
-    const cellClass = isDate ? 'pl-cell-date' : isPlace ? 'pl-cell-muted' : '';
+    const isUnnamedCell = col === firstNameCol && unnamed;
+    const cellClasses: string[] = [];
+    if (isDate) cellClasses.push('pl-cell-date');
+    else if (isPlace) cellClasses.push('pl-cell-muted');
+    if (isUnnamedCell) cellClasses.push('pl-cell-unnamed');
+    const cellClass = cellClasses.join(' ');
     const titleAttr = val ? ` title="${escaped}"` : '';
 
-    if (idx === 0 && isOutsideFilter) {
+    if (idx === 0 && (isRoot || isOutsideFilter)) {
+      const badges: string[] = [];
+      if (isRoot) {
+        badges.push(
+          `<span class="pl-root-badge" title="${escapeHtml(strings.currentRootTitle)}">${escapeHtml(strings.currentRootBadge)}</span>`,
+        );
+      }
+      if (isOutsideFilter) {
+        badges.push(
+          `<span class="pl-outside-badge" title="${escapeHtml(strings.outsideFilterTitle)}">${escapeHtml(strings.outsideFilterBadge)}</span>`,
+        );
+      }
       return (
         `<td class="${cellClass}"${titleAttr}>` +
         `<span class="pl-cell-primary">` +
         `<span class="pl-cell-text">${escaped || escapeHtml(row.fullName)}</span>` +
-        `<span class="pl-outside-badge" title="${escapeHtml(strings.outsideFilterTitle)}">${escapeHtml(strings.outsideFilterBadge)}</span>` +
+        `${badges.join('')}` +
         `</span>` +
         `</td>`
       );
@@ -280,15 +320,21 @@ function renderPersonRowHtml(params: {
     return `<td class="${cellClass}"${titleAttr}>${escaped}</td>`;
   });
 
-  tds.push(
-    `<td class="pl-col-actions">` +
-      `<button type="button" class="pl-root-btn" data-root-person-id="${escapeHtml(row.id)}" title="${escapeHtml(strings.setRootAction)}" aria-label="${escapeHtml(strings.setRootAction)}">${TARGET_SVG}</button>` +
-      `</td>`,
-  );
+  if (isRoot) {
+    tds.push('<td class="pl-col-actions"></td>');
+  } else {
+    tds.push(
+      `<td class="pl-col-actions">` +
+        `<button type="button" class="pl-root-btn" data-root-person-id="${escapeHtml(row.id)}" title="${escapeHtml(strings.setRootAction)}" aria-label="${escapeHtml(strings.setRootAction)}">${TARGET_SVG}</button>` +
+        `</td>`,
+    );
+  }
 
+  const safeSex = escapeHtml(sanitizeSex(row.sex));
   return (
-    `<tr class="${classes.join(' ')}" data-person-id="${escapeHtml(row.id)}" data-sex="${row.sex}"` +
+    `<tr class="${classes.join(' ')}" data-person-id="${escapeHtml(row.id)}" data-sex="${safeSex}"` +
     `${isSelected ? ' aria-selected="true"' : ''}` +
+    `${isRoot ? ' data-root="true"' : ''}` +
     `${isOutsideFilter ? ' data-outside-filter="true"' : ''}>` +
     `${tds.join('')}` +
     `</tr>`
@@ -299,15 +345,17 @@ function renderPersonRowHtml(params: {
 export function renderTableFootHtml(params: {
   display: DisplayList;
   options: PersonListOptions;
+  rootPersonId?: string | null;
   strings: PersonListStrings;
 }): string {
-  const { display, options, strings } = params;
+  const { display, options, rootPersonId = null, strings } = params;
   if (!display.outsideFilterSelected) return '';
   const cols = resolveVisibleColumns(options.columns);
   return renderPersonRowHtml({
     row: display.outsideFilterSelected,
     cols,
     isSelected: true,
+    isRoot: display.outsideFilterSelected.id === rootPersonId,
     isOutsideFilter: true,
     strings,
   });
@@ -318,10 +366,11 @@ export function renderTableBodyHtml(params: {
   display: DisplayList;
   options: PersonListOptions;
   selectedPersonId: string | null;
+  rootPersonId?: string | null;
   strings: PersonListStrings;
   virtualRange?: VirtualRange;
 }): string {
-  const { display, options, selectedPersonId, strings, virtualRange } = params;
+  const { display, options, selectedPersonId, rootPersonId = null, strings, virtualRange } = params;
   const cols = resolveVisibleColumns(options.columns);
   const colSpan = cols.length + 1;
 
@@ -350,6 +399,7 @@ export function renderTableBodyHtml(params: {
         row,
         cols,
         isSelected: row.id === selectedPersonId,
+        isRoot: row.id === rootPersonId,
         isOutsideFilter: false,
         strings,
       }),

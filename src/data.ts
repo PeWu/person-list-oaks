@@ -3,9 +3,23 @@
  * for `person-list-oaks`.
  */
 
-import type { SimpleData, SimpleDate, SimpleDateParts, SimpleIndividual } from '@oaksjs/plugin';
+import type {
+  Sex,
+  SimpleData,
+  SimpleDate,
+  SimpleDateParts,
+  SimpleIndividual,
+} from '@oaksjs/plugin';
 import type { PersonListStrings } from './i18n';
 import type { DisplayList, PersonRow, SortDirection, SortField } from './types';
+
+/** Whitelists untrusted sex values to valid OAKS `Sex` codes (`M`, `F`, `X`, `U`). */
+export function sanitizeSex(sex: unknown): Sex {
+  if (sex === 'M' || sex === 'F' || sex === 'X' || sex === 'U') {
+    return sex;
+  }
+  return 'U';
+}
 
 /** Normalizes text for case- and diacritic-insensitive search (including Polish `ł`/`Ł`). */
 export function normalizeSearchText(input: string): string {
@@ -85,15 +99,18 @@ export function dateSortKey(date: SimpleDate | undefined): number | null {
   return null;
 }
 
-/** Extracts given name and surname from a `SimpleIndividual`, falling back cleanly to `full`. */
-function splitName(person: SimpleIndividual): {
+/** Extracts given name and surname from a `SimpleIndividual`, falling back cleanly to `full` or `N.N.`. */
+function splitName(
+  person: SimpleIndividual,
+  unnamedFallback: string,
+): {
   firstName: string;
   lastName: string;
   fullName: string;
 } {
-  const full = person.name.full?.trim() ?? '';
-  let first = person.name.given?.trim() ?? '';
-  let last = person.name.surname?.trim() ?? '';
+  const full = person.name?.full?.trim() ?? '';
+  let first = person.name?.given?.trim() ?? '';
+  let last = person.name?.surname?.trim() ?? '';
   if (!first && !last && full) {
     const parts = full.split(/\s+/);
     if (parts.length === 1) {
@@ -106,7 +123,7 @@ function splitName(person: SimpleIndividual): {
   return {
     firstName: first,
     lastName: last,
-    fullName: full || [first, last].filter(Boolean).join(' ') || person.id,
+    fullName: full || [first, last].filter(Boolean).join(' ') || unnamedFallback,
   };
 }
 
@@ -136,9 +153,9 @@ function dateSearchTokens(date: SimpleDate | undefined, formatted: string): stri
 
 /** Converts a `SimpleIndividual` into a searchable, sortable `PersonRow`. */
 export function extractPersonRow(person: SimpleIndividual, strings: PersonListStrings): PersonRow {
-  const { firstName, lastName, fullName } = splitName(person);
+  const { firstName, lastName, fullName } = splitName(person, strings.unnamedPerson);
   const alternateNames = (person.alternateNames ?? [])
-    .map((n) => n.full?.trim() || [n.given, n.surname].filter(Boolean).join(' ').trim())
+    .map((n) => n?.full?.trim() || [n?.given, n?.surname].filter(Boolean).join(' ').trim())
     .filter(Boolean);
 
   const birthDateText = formatDate(person.birth?.date, strings);
@@ -164,7 +181,7 @@ export function extractPersonRow(person: SimpleIndividual, strings: PersonListSt
     lastName,
     fullName,
     alternateNames,
-    sex: person.sex ?? 'U',
+    sex: sanitizeSex(person.sex),
     birthDateText,
     birthSortKey: dateSortKey(person.birth?.date),
     birthPlace,
@@ -206,14 +223,6 @@ export function mergeSimpleData(...datasets: SimpleData[]): SimpleData {
     individuals: [...individuals.values()],
     families: [...families.values()],
   };
-}
-
-/** Returns true when every whitespace-separated token in `query` matches the person row. */
-export function matchesQuery(row: PersonRow, rawQuery: string): boolean {
-  const normalized = normalizeSearchText(rawQuery);
-  if (!normalized) return true;
-  const tokens = normalized.split(' ').filter(Boolean);
-  return tokens.every((token) => row.searchHaystack.includes(token));
 }
 
 /** Compares two optional strings with empty values always pushed to the end. */

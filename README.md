@@ -15,7 +15,7 @@ Load this plugin in any OAKS v1 shell using its versioned manifest URL:
 - **Unified search & filter:** Filter by name, birth/death date, or place in a single diacritic-insensitive multi-term search box
 - **Auto-scroll & pinned selection:** Automatically scrolls to the selected person and keeps them visible with a clear badge even when excluded by the active filter
 - **Configurable columns:** Independently toggle Last name, First name, Birth date, Birth place, Death date, and Death place
-- **Sorting & sex color-coding:** Sort ascending/descending by Last name, First name, or Birth date via column headers or host settings, with optional sex color-coding
+- **Sorting & sex color-coding:** Sort ascending/descending by Last name, First name, or Birth date directly via clickable column headers, with optional sex color-coding
 - **Themes, localization & export:** Light/dark theme support, EN/PL localization, keyboard navigation, and standalone printable HTML export
 - **Zero-egress offline bundle:** Runs inside `<iframe sandbox="allow-scripts">` with zero external network requests
 
