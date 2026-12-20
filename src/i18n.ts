@@ -22,6 +22,7 @@ export interface PersonListStrings {
   noPeople: string;
   noMatches: string;
   partialNotice: string;
+  dismissNotice: string;
   sortAscTitle: (col: string) => string;
   sortDescTitle: (col: string) => string;
   sectionSort: string;
@@ -61,6 +62,7 @@ const EN: PersonListStrings = {
   noPeople: 'No people to display.',
   noMatches: 'No people match your filter.',
   partialNotice: 'Showing loaded profiles only (online source).',
+  dismissNotice: 'Dismiss',
   sortAscTitle: (col) => `Sort by ${col} (ascending)`,
   sortDescTitle: (col) => `Sort by ${col} (descending)`,
   sectionSort: 'Sorting',
@@ -109,6 +111,7 @@ const PL: PersonListStrings = {
   noPeople: 'Brak osób do wyświetlenia.',
   noMatches: 'Brak osób pasujących do filtra.',
   partialNotice: 'Pokazano tylko wczytane profile (źródło online).',
+  dismissNotice: 'Zamknij',
   sortAscTitle: (col) => `Sortuj według: ${col} (rosnąco)`,
   sortDescTitle: (col) => `Sortuj według: ${col} (malejąco)`,
   sectionSort: 'Sortowanie',

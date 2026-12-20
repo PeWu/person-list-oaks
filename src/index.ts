@@ -18,6 +18,7 @@ import {
   type SimpleData,
   type ThemeMode,
 } from '@oaksjs/plugin';
+import { createRenderController } from '@oaksjs/plugin/helpers';
 import { buildDisplayListFromSorted, buildPersonRows, mergeSimpleData, sortRows } from './data';
 import { buildPrintHtml } from './export';
 import { tr } from './i18n';
@@ -56,6 +57,8 @@ let selectedPersonId: string | null = null;
 let settings: SettingsValues = { ...DEFAULT_SETTINGS };
 let sortOverride: { sortBy: SortField; sortDirection: SortDirection } | null = null;
 let searchQuery = '';
+let noticeDismissed = false;
+const renderCtrl = createRenderController();
 
 let loadedData: SimpleData = { individuals: [], families: [] };
 let allRows: PersonRow[] = [];
@@ -90,39 +93,46 @@ let resizeObserver: ResizeObserver | null = null;
 
 /** Loads all people for eager sources or a broad neighborhood for lazy online sources. */
 async function loadData(ctx: OaksPluginContext<'simple'>, focusId: string | null): Promise<void> {
-  if (isEagerSource) {
-    const res = await ctx.getAll();
-    loadedData = res.data;
+  await renderCtrl.run(async (token) => {
+    if (isEagerSource) {
+      const res = await ctx.getAll({ signal: token.signal });
+      if (!token.isCurrent()) return;
+      loadedData = res.data;
+      rebuildRows();
+      return;
+    }
+
+    if (!focusId) {
+      loadedData = { individuals: [], families: [] };
+      rebuildRows();
+      return;
+    }
+
+    const datasets: SimpleData[] = [loadedData];
+    const [anc, desc, nearby] = await Promise.allSettled([
+      ctx.getAncestors({ personId: focusId, generations: 4 }, { signal: token.signal }),
+      ctx.getDescendants({ personId: focusId, generations: 3 }, { signal: token.signal }),
+      ctx.getPeople(
+        {
+          ids: [focusId],
+          depth: 2,
+          includeParents: true,
+          includeSpouses: true,
+          includeChildren: true,
+          includeSiblings: true,
+        },
+        { signal: token.signal },
+      ),
+    ]);
+    if (!token.isCurrent()) return;
+
+    if (anc.status === 'fulfilled') datasets.push(anc.value.data);
+    if (desc.status === 'fulfilled') datasets.push(desc.value.data);
+    if (nearby.status === 'fulfilled') datasets.push(nearby.value.data);
+
+    loadedData = mergeSimpleData(...datasets);
     rebuildRows();
-    return;
-  }
-
-  if (!focusId) {
-    loadedData = { individuals: [], families: [] };
-    rebuildRows();
-    return;
-  }
-
-  const datasets: SimpleData[] = [loadedData];
-  const [anc, desc, nearby] = await Promise.allSettled([
-    ctx.getAncestors({ personId: focusId, generations: 4 }),
-    ctx.getDescendants({ personId: focusId, generations: 3 }),
-    ctx.getPeople({
-      ids: [focusId],
-      depth: 2,
-      includeParents: true,
-      includeSpouses: true,
-      includeChildren: true,
-      includeSiblings: true,
-    }),
-  ]);
-
-  if (anc.status === 'fulfilled') datasets.push(anc.value.data);
-  if (desc.status === 'fulfilled') datasets.push(desc.value.data);
-  if (nearby.status === 'fulfilled') datasets.push(nearby.value.data);
-
-  loadedData = mergeSimpleData(...datasets);
-  rebuildRows();
+  });
 }
 
 /** Ensures a newly selected person on a lazy source is present in `loadedData`. */
@@ -166,7 +176,9 @@ function resortRows(): void {
 
 /** Injects plugin CSS once and updates the active theme attribute on `<html>`. */
 function injectStyles(): void {
-  document.documentElement.dataset.theme = theme;
+  const mode: ThemeMode = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = mode;
+  document.documentElement.style.colorScheme = mode;
   let styleEl = document.getElementById('person-list-oaks-style') as HTMLStyleElement | null;
   if (!styleEl) {
     styleEl = document.createElement('style');
@@ -179,7 +191,7 @@ function injectStyles(): void {
 /** Creates the persistent DOM skeleton and attaches delegated event handlers once. */
 function ensureDom(): void {
   if (rootEl) return;
-  document.body.innerHTML = '';
+  const mountEl = document.getElementById('app') ?? document.body;
 
   rootEl = document.createElement('div');
   rootEl.className = 'pl-root';
@@ -216,6 +228,7 @@ function ensureDom(): void {
 
   noticeEl = document.createElement('div');
   noticeEl.className = 'pl-notice';
+  noticeEl.setAttribute('role', 'status');
 
   tableWrapEl = document.createElement('div');
   tableWrapEl.className = 'pl-table-wrap';
@@ -237,7 +250,7 @@ function ensureDom(): void {
   rootEl.appendChild(searchBar);
   rootEl.appendChild(noticeEl);
   rootEl.appendChild(tableWrapEl);
-  document.body.appendChild(rootEl);
+  mountEl.replaceChildren(rootEl);
 
   // Virtual scroll listener (throttled to animation frames)
   tableWrapEl.addEventListener(
@@ -299,6 +312,7 @@ function ensureDom(): void {
     const nextDir: SortDirection =
       current.sortBy === field && current.sortDirection === 'asc' ? 'desc' : 'asc';
     sortOverride = { sortBy: field, sortDirection: nextDir };
+    ctxRef?.setPluginState(sortOverride);
     resortRows();
     renderFull(true, 'auto');
   });
@@ -531,8 +545,26 @@ function renderFull(autoScroll: boolean, scrollBehavior: ScrollBehavior = 'auto'
     clearBtnEl.setAttribute('aria-label', strings.clearSearch);
   }
   if (noticeEl) {
-    noticeEl.textContent = strings.partialNotice;
-    noticeEl.classList.toggle('visible', !isEagerSource && allRows.length > 0);
+    const showNotice = !isEagerSource && allRows.length > 0 && !noticeDismissed;
+    noticeEl.classList.toggle('visible', showNotice);
+    if (showNotice) {
+      noticeEl.replaceChildren();
+      const textEl = document.createElement('span');
+      textEl.textContent = strings.partialNotice;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'pl-notice-close';
+      closeBtn.textContent = '×';
+      closeBtn.title = strings.dismissNotice;
+      closeBtn.setAttribute('aria-label', strings.dismissNotice);
+      closeBtn.addEventListener('click', () => {
+        noticeDismissed = true;
+        noticeEl?.classList.remove('visible');
+      });
+      noticeEl.append(textEl, closeBtn);
+    } else {
+      noticeEl.replaceChildren();
+    }
   }
   if (colGroupEl && tableEl) {
     const { colGroupHtml, minWidthPx } = renderColGroupHtml(options.columns);
@@ -560,7 +592,15 @@ createPlugin<'simple'>({
     rootPersonId = init.rootPersonId;
     selectedPersonId = init.selectedPersonId ?? init.rootPersonId;
     settings = { ...DEFAULT_SETTINGS, ...init.settings };
-    sortOverride = null;
+    noticeDismissed = false;
+    const saved = init.pluginState as { sortBy?: unknown; sortDirection?: unknown } | undefined;
+    sortOverride =
+      saved && (saved.sortBy !== undefined || saved.sortDirection !== undefined)
+        ? {
+            sortBy: parseSortField(saved.sortBy),
+            sortDirection: parseSortDirection(saved.sortDirection),
+          }
+        : null;
 
     await loadData(ctx, selectedPersonId ?? rootPersonId);
     renderFull(true, 'auto');
@@ -641,5 +681,17 @@ createPlugin<'simple'>({
       data: html,
       filename: 'person-list.html',
     };
+  },
+
+  onDestroy() {
+    renderCtrl.cancel();
+    if (scrollRafId !== null) {
+      cancelAnimationFrame(scrollRafId);
+      scrollRafId = null;
+    }
+    resizeObserver?.disconnect();
+    resizeObserver = null;
+    rootEl = null;
+    ctxRef = null;
   },
 });

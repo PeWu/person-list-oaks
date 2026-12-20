@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.1] - 2026-12-20
+
+### Changed
+
+- Jump immediately when scrolling to a distant selected person while keeping smooth scrolling for nearby rows
+- Mount inside `#app`, adopt `--oaks-*` theme tokens and `color-scheme`, and make the partial-source notice dismissible
+- Remove duplicated sort controls from host settings and persist column-header sort state via OAKS `pluginState`
+- Add `createRenderController()` cancellation and `onDestroy()` cleanup
+
 ## [0.2.0] - 2026-12-19
 
 ### Changed

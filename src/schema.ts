@@ -78,33 +78,6 @@ export function buildSettingsSchema(locale: string): SettingsSchema {
           },
         ],
       },
-      {
-        id: 'sort',
-        title: s.sectionSort,
-        fields: [
-          {
-            key: 'sortBy',
-            type: 'select',
-            label: s.fieldSortBy,
-            options: [
-              { value: 'lastName', label: s.colLastName },
-              { value: 'firstName', label: s.colFirstName },
-              { value: 'birthDate', label: s.colBirthDate },
-            ],
-            default: 'lastName',
-          },
-          {
-            key: 'sortDirection',
-            type: 'select',
-            label: s.fieldSortDirection,
-            options: [
-              { value: 'asc', label: s.sortAsc },
-              { value: 'desc', label: s.sortDesc },
-            ],
-            default: 'asc',
-          },
-        ],
-      },
     ],
   };
 }
