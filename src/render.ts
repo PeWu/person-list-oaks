@@ -26,16 +26,21 @@ export const ALL_COLUMNS: readonly ColumnKey[] = [
 ];
 
 const COLUMN_WEIGHTS: Record<ColumnKey | 'fullName', { weight: number; minPx: number }> = {
-  lastName: { weight: 18, minPx: 95 },
-  firstName: { weight: 16, minPx: 85 },
-  birthDate: { weight: 13, minPx: 88 },
-  birthPlace: { weight: 23, minPx: 115 },
-  deathDate: { weight: 13, minPx: 88 },
-  deathPlace: { weight: 23, minPx: 115 },
+  lastName: { weight: 17, minPx: 92 },
+  firstName: { weight: 15, minPx: 82 },
+  birthDate: { weight: 17, minPx: 104 },
+  birthPlace: { weight: 20, minPx: 110 },
+  deathDate: { weight: 17, minPx: 104 },
+  deathPlace: { weight: 20, minPx: 110 },
   fullName: { weight: 100, minPx: 140 },
 };
 
 const ACTIONS_COL_PX = 32;
+
+/** Generates a deterministic, HTML-safe DOM `id` for a person table row. */
+export function personRowDomId(personId: string): string {
+  return `pl-row-${encodeURIComponent(personId).replace(/%/g, '_')}`;
+}
 
 const TARGET_SVG =
   '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -332,7 +337,7 @@ function renderPersonRowHtml(params: {
 
   const safeSex = escapeHtml(sanitizeSex(row.sex));
   return (
-    `<tr class="${classes.join(' ')}" data-person-id="${escapeHtml(row.id)}" data-sex="${safeSex}"` +
+    `<tr id="${personRowDomId(row.id)}" class="${classes.join(' ')}" data-person-id="${escapeHtml(row.id)}" data-sex="${safeSex}"` +
     `${isSelected ? ' aria-selected="true"' : ''}` +
     `${isRoot ? ' data-root="true"' : ''}` +
     `${isOutsideFilter ? ' data-outside-filter="true"' : ''}` +
@@ -358,6 +363,7 @@ export function renderTableFootHtml(params: {
     isSelected: true,
     isRoot: display.outsideFilterSelected.id === rootPersonId,
     isOutsideFilter: true,
+    rowIndex: display.matched.length + 2,
     strings,
   });
 }
@@ -385,7 +391,7 @@ export function renderTableBodyHtml(params: {
   const colSpan = cols.length + 1;
 
   if (errorMessage) {
-    return `<tr><td colspan="${colSpan}" class="pl-empty-cell">${escapeHtml(errorMessage)}</td></tr>`;
+    return `<tr><td colspan="${colSpan}" class="pl-empty-cell" role="alert">${escapeHtml(errorMessage)}</td></tr>`;
   }
 
   if (display.totalCount === 0) {

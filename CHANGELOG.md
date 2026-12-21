@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.5] - 2026-12-21
+
+### Changed
+
+- Fix narrow-pane layout so birth and death years stay visible without truncation, outside-filter badges clamp cleanly, and sticky action buttons do not collide with place text
+- Unify compact date formatting across OAKS plugins and show an in-pane error alert when all remote queries fail on a lazy data source
+- Improve keyboard and screen-reader accessibility with active row tracking, pinned footer row counts, error alerts, and cleaner multi-page print pagination
+
 ## [0.2.4] - 2026-12-20
 
 ### Changed

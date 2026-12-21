@@ -11,6 +11,7 @@ import {
   buildDisplayListFromSorted,
   buildPersonRows,
   extractPersonRow,
+  formatDate,
   normalizeSearchText,
   sanitizeSex,
   sortRows,
@@ -20,6 +21,7 @@ import { tr } from './i18n';
 import {
   computeSelectedScrollTop,
   computeVirtualRange,
+  personRowDomId,
   renderTableBodyHtml,
   renderTableFootHtml,
   renderTableHeadHtml,
@@ -618,8 +620,54 @@ describe('person-list-oaks', () => {
     expect(en.title).toBe(manifest.title);
     expect(pl.title).toBe(manifest.locales.pl.title);
     expect(Object.keys(en).sort()).toEqual(Object.keys(pl).sort());
-    expect(en.monthsShort).toHaveLength(12);
-    expect(pl.monthsShort).toHaveLength(12);
+  });
+
+  it('formats dates using compact formatSimpleDate and adds print pagination + alert/rowindex semantics', () => {
+    expect(formatDate({ year: 1982, month: 5, day: 14, qualifier: 'exact' }, 'en')).toBe(
+      '1982-05-14',
+    );
+    expect(formatDate({ year: 1924, qualifier: 'about' }, 'en')).toBe('~1924');
+    expect(formatDate({ year: 1924, qualifier: 'before' }, 'pl')).toBe('<1924');
+    expect(formatDate({ year: 1924, qualifier: 'after' }, 'pl')).toBe('>1924');
+    expect(formatDate({ year: 1920, qualifier: 'between', end: { year: 1925 } }, 'en')).toBe(
+      '1920–1925',
+    );
+
+    const strings = tr('en');
+    const options = resolveOptions(DEFAULT_SETTINGS);
+    const errorHtml = renderTableBodyHtml({
+      display: { matched: [], outsideFilterSelected: null, totalCount: 0, hasFilter: false },
+      options,
+      selectedPersonId: null,
+      strings,
+      errorMessage: strings.loadError,
+    });
+    expect(errorHtml).toContain('role="alert"');
+
+    const rows = buildPersonRows(buildSampleData(), strings, 'en');
+    const display = buildDisplayList({
+      allRows: rows,
+      query: 'paris',
+      selectedPersonId: 'I3',
+      sortBy: 'lastName',
+      sortDirection: 'asc',
+      locale: 'en',
+    });
+    const footHtml = renderTableFootHtml({ display, options, strings });
+    expect(footHtml).toContain(`id="${personRowDomId('I3')}"`);
+    expect(footHtml).toContain('aria-rowindex="3"');
+
+    const printHtml = buildPrintHtml({
+      display,
+      options,
+      strings,
+      locale: 'en',
+      treeLabel: 'Tree',
+      query: '',
+    });
+    expect(printHtml).toContain('@page { margin: 12mm; }');
+    expect(printHtml).toContain('thead { display: table-header-group; }');
+    expect(printHtml).toContain('tr { break-inside: avoid; }');
   });
 
   it('builds localized settings schema aligned with DEFAULT_SETTINGS', () => {

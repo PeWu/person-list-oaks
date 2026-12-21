@@ -3,8 +3,8 @@
  * for `person-list-oaks`.
  */
 
-import type { SimpleData, SimpleDate, SimpleDateParts, SimpleIndividual } from '@oaksjs/plugin';
-import { sanitizeSex } from '@oaksjs/plugin/helpers';
+import type { SimpleData, SimpleDate, SimpleIndividual } from '@oaksjs/plugin';
+import { formatSimpleDate, sanitizeSex } from '@oaksjs/plugin/helpers';
 import type { PersonListStrings } from './i18n';
 import type { DisplayList, PersonRow, SortDirection, SortField } from './types';
 
@@ -25,49 +25,9 @@ export function normalizeSearchText(input: string): string {
     .trim();
 }
 
-/** Formats calendar parts (`year`, optional `month` and `day`) for display. */
-function formatDateParts(parts: SimpleDateParts, strings: PersonListStrings): string {
-  const { year, month, day } = parts;
-  if (year === undefined && month === undefined && day === undefined) return '';
-  const monthLabel =
-    month !== undefined && month >= 1 && month <= 12 ? strings.monthsShort[month - 1] : '';
-  if (day !== undefined && monthLabel && year !== undefined) {
-    return `${day} ${monthLabel} ${year}`;
-  }
-  if (monthLabel && year !== undefined) {
-    return `${monthLabel} ${year}`;
-  }
-  if (year !== undefined) {
-    return String(year);
-  }
-  if (day !== undefined && monthLabel) {
-    return `${day} ${monthLabel}`;
-  }
-  return monthLabel;
-}
-
 /** Formats a structured or raw `SimpleDate` into a concise human-readable string. */
-export function formatDate(date: SimpleDate | undefined, strings: PersonListStrings): string {
-  if (!date) return '';
-  const start = formatDateParts(date, strings);
-  if (!start) return date.raw?.trim() ?? '';
-
-  if ((date.qualifier === 'between' || date.qualifier === 'from_to') && date.end) {
-    const end = formatDateParts(date.end, strings);
-    if (end) return `${start}${strings.qualAnd}${end}`;
-  }
-  switch (date.qualifier) {
-    case 'about':
-    case 'estimated':
-    case 'calculated':
-      return `${strings.qualAbout} ${start}`;
-    case 'before':
-      return `${strings.qualBefore} ${start}`;
-    case 'after':
-      return `${strings.qualAfter} ${start}`;
-    default:
-      return start;
-  }
+export function formatDate(date: SimpleDate | undefined, locale = 'en'): string {
+  return formatSimpleDate(date, { locale, compact: true });
 }
 
 /** Computes a numeric chronological sort key (`YYYYMMDD`) or `null` when no year is known. */
@@ -141,14 +101,18 @@ function dateSearchTokens(date: SimpleDate | undefined, formatted: string): stri
 }
 
 /** Converts a `SimpleIndividual` into a searchable, sortable `PersonRow`. */
-export function extractPersonRow(person: SimpleIndividual, strings: PersonListStrings): PersonRow {
+export function extractPersonRow(
+  person: SimpleIndividual,
+  strings: PersonListStrings,
+  locale = 'en',
+): PersonRow {
   const { firstName, lastName, fullName } = splitName(person, strings.unnamedPerson);
   const alternateNames = (person.alternateNames ?? [])
     .map((n) => n?.full?.trim() || [n?.given, n?.surname].filter(Boolean).join(' ').trim())
     .filter(Boolean);
 
-  const birthDateText = formatDate(person.birth?.date, strings);
-  const deathDateText = formatDate(person.death?.date, strings);
+  const birthDateText = formatDate(person.birth?.date, locale);
+  const deathDateText = formatDate(person.death?.date, locale);
   const birthPlace = person.birth?.place?.trim() ?? '';
   const deathPlace = person.death?.place?.trim() ?? '';
 
@@ -181,8 +145,12 @@ export function extractPersonRow(person: SimpleIndividual, strings: PersonListSt
 }
 
 /** Builds `PersonRow[]` from a `SimpleData` snapshot. */
-export function buildPersonRows(data: SimpleData, strings: PersonListStrings): PersonRow[] {
-  return data.individuals.map((ind) => extractPersonRow(ind, strings));
+export function buildPersonRows(
+  data: SimpleData,
+  strings: PersonListStrings,
+  locale = 'en',
+): PersonRow[] {
+  return data.individuals.map((ind) => extractPersonRow(ind, strings, locale));
 }
 
 /** Compares two optional strings with empty values always pushed to the end. */

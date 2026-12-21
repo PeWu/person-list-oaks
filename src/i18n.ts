@@ -33,11 +33,6 @@ export interface PersonListStrings {
   sectionColumns: string;
   sectionAppearance: string;
   fieldColorBySex: string;
-  qualAbout: string;
-  qualBefore: string;
-  qualAfter: string;
-  qualAnd: string;
-  monthsShort: readonly string[];
   printSubtitle: (matched: number, total: number, query: string) => string;
 }
 
@@ -72,11 +67,6 @@ const EN: PersonListStrings = {
   sectionColumns: 'Columns',
   sectionAppearance: 'Appearance',
   fieldColorBySex: 'Color-code by sex',
-  qualAbout: 'abt',
-  qualBefore: 'bef',
-  qualAfter: 'aft',
-  qualAnd: '–',
-  monthsShort: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
   printSubtitle: (matched, total, query) =>
     query
       ? `Showing ${matched} of ${total} people matching “${query}”`
@@ -120,11 +110,6 @@ const PL: PersonListStrings = {
   sectionColumns: 'Kolumny',
   sectionAppearance: 'Wygląd',
   fieldColorBySex: 'Koloruj według płci',
-  qualAbout: 'ok.',
-  qualBefore: 'przed',
-  qualAfter: 'po',
-  qualAnd: '–',
-  monthsShort: ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'],
   printSubtitle: (matched, total, query) =>
     query ? `Pokazano ${matched} z ${total} osób dla filtra „${query}”` : `Liczba osób: ${total}`,
 };

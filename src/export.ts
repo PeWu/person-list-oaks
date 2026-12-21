@@ -54,6 +54,8 @@ export function buildPrintHtml(params: {
   h1 { margin: 0 0 4px 0; font-size: 16px; }
   p { margin: 0 0 12px 0; color: #475569; font-size: 11px; }
   table { width: 100%; border-collapse: collapse; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
   th, td {
     padding: 5px 8px;
     text-align: left;

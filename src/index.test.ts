@@ -697,8 +697,40 @@ describe('person-list-oaks protocol & lifecycle', () => {
       const table = fakeDoc.findByTag('table');
       const tbody = fakeDoc.findByTag('tbody');
       expect(tbody?.innerHTML).toContain('Could not load people from this data source.');
+      expect(tbody?.innerHTML).toContain('role="alert"');
       expect(table?.style.minWidth).toBe('100%');
       expect(table?.getAttribute('aria-rowcount')).toBe('1');
+    } finally {
+      plugin.destroy();
+      host.close();
+    }
+  });
+
+  it('shows in-pane load error when all lazy-source queries fail with non-CANCELLED errors', async () => {
+    const fail = () => {
+      throw {
+        code: 'SOURCE_ERROR',
+        message: 'Remote source failed',
+        retryable: true,
+      };
+    };
+    const host = createMockPluginHost({
+      sourceInfo: { isEager: false, label: 'Remote' },
+      onGetAncestors: fail,
+      onGetDescendants: fail,
+      onGetPeople: fail,
+    });
+    const plugin = createPlugin<'simple'>(createPersonListPluginCallbacks(), { port: host.port });
+
+    try {
+      await host.waitForBooted();
+      await host.init({ rootPersonId: 'I1', selectedPersonId: 'I1', locale: 'en' });
+
+      const tbody = fakeDoc.findByTag('tbody');
+      expect(tbody?.innerHTML).toContain('Could not load people from this data source.');
+      expect(tbody?.innerHTML).toContain('role="alert"');
+      expect(tbody?.innerHTML).not.toContain('No people to display.');
+      expect(host.fatalErrors).toEqual([]);
     } finally {
       plugin.destroy();
       host.close();
@@ -747,26 +779,63 @@ describe('person-list-oaks protocol & lifecycle', () => {
 
       expect(table.getAttribute('aria-rowcount')).toBe('26');
       expect(tbody.innerHTML).toContain('aria-rowindex="2"');
+      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I01');
 
       // PageDown moves from index 0 (I01) to index 5 (I06)
       tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'PageDown' });
       await host.flush(5);
       expect(host.selectedPeople.at(-1)).toBe('I06');
+      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I06');
 
       // End jumps to the last row (I25)
       tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'End' });
       await host.flush(5);
       expect(host.selectedPeople.at(-1)).toBe('I25');
+      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I25');
 
       // PageUp moves back by 5 rows from index 24 (I25) to index 19 (I20)
       tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'PageUp' });
       await host.flush(5);
       expect(host.selectedPeople.at(-1)).toBe('I20');
+      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I20');
 
       // Home jumps back to the first row (I01)
       tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'Home' });
       await host.flush(5);
       expect(host.selectedPeople.at(-1)).toBe('I01');
+      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I01');
+    } finally {
+      plugin.destroy();
+      host.close();
+    }
+  });
+
+  it('includes pinned outside-filter footer row in aria-rowcount and aria-rowindex', async () => {
+    const data = makeDataset(
+      makePerson('I1', 'Alice', 'Alpha', 'F', 1900),
+      makePerson('I2', 'Zoe', 'Zeta', 'F', 1920),
+    );
+    const host = createMockPluginHost({
+      defaultData: data,
+      sourceInfo: { isEager: true },
+    });
+    const plugin = createPlugin<'simple'>(createPersonListPluginCallbacks(), { port: host.port });
+
+    try {
+      await host.waitForBooted();
+      await host.init({
+        rootPersonId: 'I1',
+        selectedPersonId: 'I2',
+        pluginState: { searchQuery: 'alpha' },
+      });
+
+      const table = fakeDoc.findByTag('table')!;
+      const tfoot = fakeDoc.findByTag('tfoot')!;
+      const tableWrap = fakeDoc.findByClass('pl-table-wrap')!;
+      // Header (1) + 1 matched row (I1) + 1 pinned footer row (I2) = 3
+      expect(table.getAttribute('aria-rowcount')).toBe('3');
+      expect(tfoot.innerHTML).toContain('aria-rowindex="3"');
+      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I2');
     } finally {
       plugin.destroy();
       host.close();

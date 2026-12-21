@@ -34,6 +34,7 @@ import { tr } from './i18n';
 import {
   computeSelectedScrollTop,
   computeVirtualRange,
+  personRowDomId,
   renderColGroupHtml,
   renderTableBodyHtml,
   renderTableFootHtml,
@@ -196,24 +197,26 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       ]);
       if (!token.isCurrent() || isDestroyed) return;
 
+      const results = [anc, desc, nearby];
       const fetched: SimpleData[] = [];
-      if (anc.status === 'fulfilled') {
-        if (isPartialSubgraph(anc.value, sourceInfo)) isPartialData = true;
-        fetched.push(anc.value.data);
-      }
-      if (desc.status === 'fulfilled') {
-        if (isPartialSubgraph(desc.value, sourceInfo)) isPartialData = true;
-        fetched.push(desc.value.data);
-      }
-      if (nearby.status === 'fulfilled') {
-        if (isPartialSubgraph(nearby.value, sourceInfo)) isPartialData = true;
-        fetched.push(nearby.value.data);
+      let allRejectedNonCancelled = true;
+      for (const res of results) {
+        if (res.status === 'fulfilled') {
+          allRejectedNonCancelled = false;
+          if (isPartialSubgraph(res.value, sourceInfo)) isPartialData = true;
+          fetched.push(res.value.data);
+        } else if (isCancelledError(res.reason)) {
+          allRejectedNonCancelled = false;
+        }
       }
 
       // Merge into live `loadedData` after awaiting so concurrent `ensurePersonLoaded()`
       // additions are never overwritten.
       for (const chunk of fetched) {
         loadedData = mergeSimpleData(loadedData, chunk);
+      }
+      if (allRejectedNonCancelled && loadedData.individuals.length === 0) {
+        hasLoadError = true;
       }
       rebuildRows();
     });
@@ -254,7 +257,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
 
   /** Rebuilds `allRows` and `sortedRows` from `loadedData` for the active locale and sort order. */
   function rebuildRows(): void {
-    allRows = buildPersonRows(loadedData, tr(locale));
+    allRows = buildPersonRows(loadedData, tr(locale), locale);
     resortRows();
   }
 
@@ -479,6 +482,30 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     });
   }
 
+  /** Updates `aria-activedescendant` on `.pl-table-wrap` to reference the mounted selected row. */
+  function syncActiveDescendant(): void {
+    if (!tableWrapEl) return;
+    if (!selectedPersonId) {
+      tableWrapEl.removeAttribute('aria-activedescendant');
+      return;
+    }
+    const inFooter = lastDisplay.outsideFilterSelected?.id === selectedPersonId;
+    let inVirtualBody = false;
+    if (!inFooter && lastVirtualRange) {
+      for (let i = lastVirtualRange.startIndex; i < lastVirtualRange.endIndex; i++) {
+        if (lastDisplay.matched[i]?.id === selectedPersonId) {
+          inVirtualBody = true;
+          break;
+        }
+      }
+    }
+    if (inFooter || inVirtualBody) {
+      tableWrapEl.setAttribute('aria-activedescendant', personRowDomId(selectedPersonId));
+    } else {
+      tableWrapEl.removeAttribute('aria-activedescendant');
+    }
+  }
+
   /**
    * Updates selection classes in place on existing `<tr>` DOM nodes so native
    * `dblclick` is never broken by `tbody.innerHTML` replacement between clicks.
@@ -491,6 +518,9 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     if (!clickedIsOutside && lastDisplay.outsideFilterSelected) {
       lastDisplay = { ...lastDisplay, outsideFilterSelected: null };
       if (tfootEl) tfootEl.innerHTML = '';
+      if (tableEl) {
+        tableEl.setAttribute('aria-rowcount', String(lastDisplay.matched.length + 1));
+      }
     }
 
     for (const prev of tbodyEl.querySelectorAll<HTMLTableRowElement>('tr.pl-selected')) {
@@ -504,9 +534,11 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       if (row.dataset.personId === pid) {
         row.classList.add('pl-selected');
         row.setAttribute('aria-selected', 'true');
+        syncActiveDescendant();
         return;
       }
     }
+    syncActiveDescendant();
   }
 
   /** Clamps `scrollTop` to valid bounds and optionally scrolls the selected person into view. */
@@ -581,6 +613,9 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     selectedPersonId = nextRow.id;
     if (lastDisplay.outsideFilterSelected && nextRow.id !== lastDisplay.outsideFilterSelected.id) {
       lastDisplay = { ...lastDisplay, outsideFilterSelected: null };
+      if (tableEl) {
+        tableEl.setAttribute('aria-rowcount', String(lastDisplay.matched.length + 1));
+      }
     }
     ctxRef?.selectPerson(nextRow.id);
     scrollSelectedIntoView(true, 'auto');
@@ -652,6 +687,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     if (hadBodyFocus || hadFooterFocus) {
       tableWrapEl.focus();
     }
+    syncActiveDescendant();
   }
 
   /** Re-filters pre-sorted rows, updates count/clear chrome, and paints only the visible slice. */
@@ -671,7 +707,8 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     });
 
     if (tableEl) {
-      tableEl.setAttribute('aria-rowcount', String(lastDisplay.matched.length + 1));
+      const rowCount = lastDisplay.matched.length + 1 + (lastDisplay.outsideFilterSelected ? 1 : 0);
+      tableEl.setAttribute('aria-rowcount', String(rowCount));
       tableEl.style.minWidth =
         lastDisplay.matched.length === 0 ? '100%' : `${lastTableMinWidthPx}px`;
     }

@@ -1,6 +1,6 @@
 {
   "name": "person-list-oaks",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -13,15 +13,15 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "oaks pack --entry src/index.ts --out dist/plugin.js --manifest manifest.json --manifest-out dist/manifest.json",
-    "validate": "oaks validate --manifest dist/manifest.json",
+    "validate": "oaks validate --manifest dist/manifest.json --bundle dist/plugin.js",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@oaksjs/plugin": "^0.1.6"
+    "@oaksjs/plugin": "^0.1.7"
   },
   "devDependencies": {
-    "@oaksjs/devtools": "^0.3.2",
+    "@oaksjs/devtools": "^0.3.3",
     "prettier": "^3.5.3",
     "typescript": "^5.8.3",
     "vitest": "^3.2.4"
