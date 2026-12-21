@@ -1,0 +1,104 @@
+{
+  "id": "person-list-oaks",
+  "title": "Person List",
+  "description": "Searchable, sortable directory of people in your family tree with unified filtering by name, date, and place, configurable birth/death columns, optional sex color-coding, automatic scrolling to the selected person, and printable HTML export.",
+  "author": "Przemek Wiech",
+  "homepageUrl": "https://github.com/PeWu/person-list-oaks",
+  "protocolVersion": "1",
+  "networkAccess": [],
+  "supportedFormats": [
+    "simple"
+  ],
+  "capabilities": {
+    "queries": [
+      "getAll",
+      "getPeople",
+      "getAncestors",
+      "getDescendants"
+    ],
+    "requiresCompleteDataset": false
+  },
+  "locales": {
+    "pl": {
+      "title": "Lista osób",
+      "description": "Przeszukiwalna i sortowalna lista osób w drzewie rodzinnym z jednym polem filtrowania (imię, nazwisko, data, miejsce), konfigurowalnymi kolumnami urodzenia i śmierci, opcjonalnym kolorowaniem według płci, automatycznym przewijaniem do wybranej osoby oraz eksportem do druku.",
+      "readme": "Przeszukiwalna i sortowalna **Lista osób** dla środowisk [OAKS v1](https://github.com/PeWu/oaks) — idealny panel towarzyszący dla wykresów drzewa rodzinnego oraz profilu osoby.\n\n### Najważniejsze funkcje\n\n- **Jedno pole wyszukiwania i filtrowania:** Wpisz dowolną kombinację imion, nazwisk, dat lub miejsc w jednym polu (bez rozróżniania znaków diakrytycznych, wyszukiwanie wielowyrazowe).\n- **Wybrana osoba zawsze widoczna:** Lista automatycznie przewija się do aktualnie zaznaczonej osoby podczas nawigacji w dowolnym panelu. Jeśli wybrana osoba nie pasuje do aktywnego filtra, pozostaje przypięta u dołu listy z wyraźnym oznaczeniem, że jest poza filtrem.\n- **Konfigurowalne kolumny:** Niezależnie włączaj lub ukrywaj **Nazwisko**, **Imię**, **Datę urodzenia**, **Miejsce urodzenia**, **Datę śmierci** i **Miejsce śmierci** w ustawieniach hosta.\n- **Sortowanie i wygląd:** Sortuj rosnąco lub malejąco według **nazwiska**, **imienia** lub **daty urodzenia** bezpośrednio klikając nagłówki kolumn, z opcjonalnym **kolorowaniem według płci**, motywem jasnym/ciemnym, językiem EN/PL oraz eksportem do druku (HTML)."
+    }
+  },
+  "version": "0.2.5",
+  "license": "Apache-2.0",
+  "repositoryUrl": "https://github.com/PeWu/person-list-oaks",
+  "readme": "Searchable, sortable **Person List** directory for [OAKS v1](https://github.com/PeWu/oaks) hosts — ideal as a companion pane alongside family tree charts and biographical profiles.\n\n### Highlights\n\n- **Unified search & filter:** Type any combination of names, dates, or places in a single search box (accent- and diacritic-insensitive, multi-term matching).\n- **Selected person always in view:** Automatically scrolls to the currently selected person when navigating in any pane. If the selected person does not match the active filter, they remain pinned and clearly marked as outside the filter.\n- **Configurable columns:** Toggle **Last name**, **First name**, **Birth date**, **Birth place**, **Death date**, and **Death place** independently in the host settings.\n- **Flexible sorting & styling:** Sort ascending or descending by **Last name**, **First name**, or **Birth date** directly via clickable column headers, with optional **color-coding by sex**, light/dark theme support, EN/PL localization, and printable HTML export.",
+  "changelog": [
+    {
+      "version": "0.2.5",
+      "date": "2026-12-21",
+      "changes": [
+        "Fix narrow-pane layout so birth and death years stay visible without truncation, outside-filter badges clamp cleanly, and sticky action buttons do not collide with place text",
+        "Unify compact date formatting across OAKS plugins and show an in-pane error alert when all remote queries fail on a lazy data source",
+        "Improve keyboard and screen-reader accessibility with active row tracking, pinned footer row counts, error alerts, and cleaner multi-page print pagination"
+      ]
+    },
+    {
+      "version": "0.2.4",
+      "date": "2026-12-20",
+      "changes": [
+        "Catch non-`CANCELLED` `getAll` errors inside `loadData()` and render an in-pane error state while still completing `onInit`",
+        "Improve dark-mode surface hierarchy (`--oaks-surface-solid`), use a neutral compact root dot below `420px`, clamp `.pl-outside-badge` in narrow panes, and align `.pl-col-actions` width to `32px`",
+        "Add `aria-rowcount` / `aria-rowindex` grid attributes, wire `Home`/`End`/`PageUp`/`PageDown` keyboard navigation, and debounce `persistPluginState()` during search input",
+        "Adopt `@oaksjs/plugin@^0.1.6` helpers (`isPartialSubgraph`, `mergeSimpleData`, `sanitizeSex`, `autoMountPlugin`) and `@oaksjs/devtools@^0.3.2`, update `README.md` manifest URL, and expand unit/lifecycle tests"
+      ]
+    },
+    {
+      "version": "0.2.3",
+      "date": "2026-12-20",
+      "changes": [
+        "Fix async data-merge and selection races on lazy sources, preserve cached profiles when root clears, use `mergeSettings` for default resets, and ignore double-clicks on root action buttons",
+        "Improve narrow-pane and dark-mode layout: clip overflowing headers, render compact root badges below 420px, center empty states, use theme-aware shadows, and avoid duplicating `fullName` in empty cells",
+        "Fix keyboard navigation order from the sticky out-of-filter footer, restore table focus across virtual re-renders, add `role=\"grid\"` with localized `aria-label`, and remove unused `qualBetween` i18n key",
+        "Adopt `@oaksjs/plugin@^0.1.5` and `@oaksjs/devtools@^0.3.1`, export `createPersonListPluginCallbacks()`, and add full OAKS protocol & lifecycle tests"
+      ]
+    },
+    {
+      "version": "0.2.2",
+      "date": "2026-12-20",
+      "changes": [
+        "Sanitize `sex` attributes in HTML/print output, add localized `N.N.` fallback, and cancel in-flight lookups safely on destroy",
+        "Hide redundant root action on the active root row, add a subtle root badge, and make the actions column sticky in narrow panes",
+        "Fix `Enter` keydown on focused buttons, move `aria-sort` to `<th>`, add `:focus-visible` outlines, persist search filter, and adopt `@oaksjs/plugin@^0.1.4`"
+      ]
+    },
+    {
+      "version": "0.2.1",
+      "date": "2026-12-20",
+      "changes": [
+        "Jump immediately when scrolling to a distant selected person while keeping smooth scrolling for nearby rows",
+        "Mount inside `#app`, adopt `--oaks-*` theme tokens and `color-scheme`, and make the partial-source notice dismissible",
+        "Remove duplicated sort controls from host settings and persist column-header sort state via OAKS `pluginState`",
+        "Add `createRenderController()` cancellation and `onDestroy()` cleanup"
+      ]
+    },
+    {
+      "version": "0.2.0",
+      "date": "2026-12-19",
+      "changes": [
+        "Reworked virtualized table rendering with fixed `<colgroup>` layout and pre-sorted filtering for instant responsiveness on 5,000+ person trees",
+        "Moved the out-of-filter selected person row into a sticky `<tfoot>` (`position: sticky; bottom: 0`) so clicking or double-clicking filtered rows causes zero layout shift",
+        "Updated sex color-coding to keep clean white/dark row backgrounds with a crisp colored strip on the left",
+        "Preserved row DOM nodes on selection so double-click to set root works reliably across all views",
+        "Reordered host settings so Birth place, Death place, Birth date, and Death date appear in the quick settings bar while Sorting stays in All options",
+        "Upgraded to `@oaksjs/plugin@^0.1.3` and `@oaksjs/devtools@^0.3.0` with auto-discovered Polish `PLUGIN_README.pl.md`"
+      ]
+    },
+    {
+      "version": "0.1.0",
+      "date": "2026-12-19",
+      "changes": [
+        "Initial release of Person List (`person-list-oaks`) with unified search/filtering, configurable columns, sex color-coding, sorting, auto-scroll to selected person, light/dark themes, EN/PL localization, and printable HTML export"
+      ]
+    }
+  ],
+  "releaseDate": "2026-12-21",
+  "bundleUrl": "https://pewu.github.io/person-list-oaks/v0.2.5/plugin.js",
+  "sha256": "65a0e2bd8792fd9de588ef591181dc24d6294d3b435d53a4f40e1b36c379821f"
+}
