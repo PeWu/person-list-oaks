@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.6] - 2026-12-21
+
+### Changed
+
+- Use natural Polish labels ("Data śmierci" and "Miejsce śmierci") for death date and death place columns
+
 ## [0.2.5] - 2026-12-21
 
 ### Changed
