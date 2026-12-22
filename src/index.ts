@@ -66,6 +66,8 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
   let isEagerSource = true;
   let isPartialData = false;
   let hasLoadError = false;
+  let loading = false;
+  let loadRevision = 0;
   let isDestroyed = false;
   let treeLabel = '';
   let rootPersonId: string | null = null;
@@ -76,10 +78,6 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
   let noticeDismissed = false;
   const renderCtrl = createRenderController();
   const lookupCtrl = createRenderController();
-
-  const PERSIST_DEBOUNCE_MS = 200;
-  let persistTimerId: ReturnType<typeof setTimeout> | null = null;
-  let persistDirty = false;
 
   let loadedData: SimpleData = { individuals: [], families: [] };
   let allRows: PersonRow[] = [];
@@ -115,42 +113,12 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
 
   /** Persists local UI state (active sort override and search query) via OAKS host pluginState. */
   function persistPluginState(): void {
-    if (persistTimerId !== null) {
-      clearTimeout(persistTimerId);
-      persistTimerId = null;
-    }
-    persistDirty = false;
     ctxRef?.setPluginState({
       ...(sortOverride
         ? { sortBy: sortOverride.sortBy, sortDirection: sortOverride.sortDirection }
         : {}),
       searchQuery,
     });
-  }
-
-  /** Debounces `persistPluginState()` during rapid search typing. */
-  function schedulePersistPluginState(): void {
-    persistDirty = true;
-    if (persistTimerId !== null) {
-      clearTimeout(persistTimerId);
-    }
-    persistTimerId = setTimeout(() => {
-      persistTimerId = null;
-      if (!isDestroyed && persistDirty) {
-        persistPluginState();
-      }
-    }, PERSIST_DEBOUNCE_MS);
-  }
-
-  /** Flushes any pending debounced `pluginState` write immediately. */
-  function flushPendingPersistPluginState(): void {
-    if (persistTimerId !== null) {
-      clearTimeout(persistTimerId);
-      persistTimerId = null;
-    }
-    if (persistDirty) {
-      persistPluginState();
-    }
   }
 
   /** Loads all people for eager sources or a broad neighborhood for lazy online sources. */
@@ -242,12 +210,17 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
           },
           { signal: token.signal },
         );
-        if (!token.isCurrent() || isDestroyed) return;
+        if (!token.isCurrent() || isDestroyed || selectedPersonId !== personId) return;
+        const wasEmpty = allRows.length === 0;
         if (isPartialSubgraph(res, sourceInfo)) {
           isPartialData = true;
         }
         loadedData = mergeSimpleData(loadedData, res.data);
         rebuildRows();
+        if (wasEmpty && allRows.length > 0) {
+          hasLoadError = false;
+          updateNotice();
+        }
       } catch (err) {
         if (isCancelledError(err)) return;
         // ignore transient online lookup errors
@@ -322,10 +295,10 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
 
     tableWrapEl = document.createElement('div');
     tableWrapEl.className = 'pl-table-wrap';
-    tableWrapEl.tabIndex = 0;
 
     tableEl = document.createElement('table');
     tableEl.className = 'pl-table';
+    tableEl.tabIndex = 0;
     tableEl.setAttribute('role', 'grid');
 
     colGroupEl = document.createElement('colgroup') as HTMLTableColElement;
@@ -343,30 +316,26 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     rootEl.appendChild(tableWrapEl);
     mountEl.replaceChildren(rootEl);
 
-    // Virtual scroll listener (throttled to animation frames)
-    tableWrapEl.addEventListener(
-      'scroll',
-      () => {
-        if (scrollRafId !== null) return;
-        scrollRafId = requestAnimationFrame(() => {
-          scrollRafId = null;
-          renderVirtualBody(false);
-        });
-      },
-      { passive: true },
-    );
-
-    if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(() => {
-        renderVirtualBody(false);
+    // Never change row or spacer heights inside a ResizeObserver delivery.
+    // Coalesce resize and scroll into one render per frame, cancelled on teardown.
+    const scheduleVirtualBody = () => {
+      if (isDestroyed || scrollRafId !== null) return;
+      scrollRafId = requestAnimationFrame(() => {
+        scrollRafId = null;
+        if (!isDestroyed) renderVirtualBody(false);
       });
+    };
+    tableWrapEl.addEventListener('scroll', scheduleVirtualBody, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(scheduleVirtualBody);
       resizeObserver.observe(tableWrapEl);
     }
 
     // Search box input & clear handling (O(n) scan over pre-sorted rows + ~40 DOM nodes)
     searchInputEl.addEventListener('input', () => {
       searchQuery = searchInputEl?.value ?? '';
-      schedulePersistPluginState();
+      // The SDK closes the port before onDestroy, so publish while connected.
+      persistPluginState();
       updateFilteredList(true, 'auto');
     });
 
@@ -410,7 +379,9 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       sortOverride = { sortBy: field, sortDirection: nextDir };
       persistPluginState();
       resortRows();
+      const restoreFocus = document.activeElement === btn;
       renderFull(true, 'auto');
+      if (restoreFocus) tableEl?.focus({ preventScroll: true });
     });
 
     // Row selection & root action clicks (delegated on both tbody and sticky tfoot)
@@ -482,11 +453,11 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     });
   }
 
-  /** Updates `aria-activedescendant` on `.pl-table-wrap` to reference the mounted selected row. */
+  /** Updates `aria-activedescendant` on `.pl-table` to reference the mounted selected row. */
   function syncActiveDescendant(): void {
-    if (!tableWrapEl) return;
+    if (!tableEl) return;
     if (!selectedPersonId) {
-      tableWrapEl.removeAttribute('aria-activedescendant');
+      tableEl.removeAttribute('aria-activedescendant');
       return;
     }
     const inFooter = lastDisplay.outsideFilterSelected?.id === selectedPersonId;
@@ -500,9 +471,9 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       }
     }
     if (inFooter || inVirtualBody) {
-      tableWrapEl.setAttribute('aria-activedescendant', personRowDomId(selectedPersonId));
+      tableEl.setAttribute('aria-activedescendant', personRowDomId(selectedPersonId));
     } else {
-      tableWrapEl.removeAttribute('aria-activedescendant');
+      tableEl.removeAttribute('aria-activedescendant');
     }
   }
 
@@ -667,7 +638,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       lastVirtualRange.bottomSpacerPx === range.bottomSpacerPx
     ) {
       if (hadFooterFocus) {
-        tableWrapEl.focus();
+        tableEl?.focus({ preventScroll: true });
       }
       return;
     }
@@ -685,7 +656,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     });
 
     if (hadBodyFocus || hadFooterFocus) {
-      tableWrapEl.focus();
+      tableEl?.focus({ preventScroll: true });
     }
     syncActiveDescendant();
   }
@@ -700,6 +671,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       clearBtnEl.classList.toggle('visible', searchQuery.length > 0);
     }
 
+    const previous = lastDisplay;
     lastDisplay = buildDisplayListFromSorted({
       sortedRows,
       query: searchQuery,
@@ -719,8 +691,39 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
         : strings.totalCount(lastDisplay.totalCount);
     }
 
+    // Browsers clamp scrollTop against the currently mounted spacer heights.
+    const extentChanged =
+      previous.matched.length !== lastDisplay.matched.length ||
+      Boolean(previous.outsideFilterSelected) !== Boolean(lastDisplay.outsideFilterSelected);
+    if (extentChanged) renderVirtualBody(true);
     scrollSelectedIntoView(autoScroll, scrollBehavior);
-    renderVirtualBody(true);
+    renderVirtualBody(!extentChanged);
+  }
+
+  function updateNotice(): void {
+    const strings = tr(locale);
+    if (noticeEl) {
+      const showNotice = isPartialData && allRows.length > 0 && !noticeDismissed;
+      noticeEl.classList.toggle('visible', showNotice);
+      if (showNotice) {
+        noticeEl.replaceChildren();
+        const textEl = document.createElement('span');
+        textEl.textContent = strings.partialNotice;
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'pl-notice-close';
+        closeBtn.textContent = '×';
+        closeBtn.title = strings.dismissNotice;
+        closeBtn.setAttribute('aria-label', strings.dismissNotice);
+        closeBtn.addEventListener('click', () => {
+          noticeDismissed = true;
+          noticeEl?.classList.remove('visible');
+        });
+        noticeEl.append(textEl, closeBtn);
+      } else {
+        noticeEl.replaceChildren();
+      }
+    }
   }
 
   /** Updates header, columns, localized chrome, and virtualized body. */
@@ -749,28 +752,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       clearBtnEl.title = strings.clearSearch;
       clearBtnEl.setAttribute('aria-label', strings.clearSearch);
     }
-    if (noticeEl) {
-      const showNotice = isPartialData && allRows.length > 0 && !noticeDismissed;
-      noticeEl.classList.toggle('visible', showNotice);
-      if (showNotice) {
-        noticeEl.replaceChildren();
-        const textEl = document.createElement('span');
-        textEl.textContent = strings.partialNotice;
-        const closeBtn = document.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.className = 'pl-notice-close';
-        closeBtn.textContent = '×';
-        closeBtn.title = strings.dismissNotice;
-        closeBtn.setAttribute('aria-label', strings.dismissNotice);
-        closeBtn.addEventListener('click', () => {
-          noticeDismissed = true;
-          noticeEl?.classList.remove('visible');
-        });
-        noticeEl.append(textEl, closeBtn);
-      } else {
-        noticeEl.replaceChildren();
-      }
-    }
+    updateNotice();
     if (colGroupEl && tableEl) {
       const { colGroupHtml, minWidthPx } = renderColGroupHtml(options.columns);
       colGroupEl.innerHTML = colGroupHtml;
@@ -785,6 +767,34 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
   }
 
   // -------------------------------------------------------------------------
+  function startList(
+    ctx: OaksPluginContext<'simple'>,
+    focus: string | null,
+    behavior: ScrollBehavior,
+  ) {
+    const revision = ++loadRevision;
+    loading = true;
+    injectStyles();
+    ensureDom();
+    tableEl?.setAttribute('aria-busy', 'true');
+    if (countEl) countEl.textContent = tr(locale).loading;
+    void loadData(ctx, focus)
+      .then(() => {
+        if (revision !== loadRevision || isDestroyed) return;
+        renderFull(true, behavior);
+      })
+      .catch(() => {
+        if (revision !== loadRevision || isDestroyed) return;
+        hasLoadError = true;
+        if (countEl) countEl.textContent = tr(locale).loadError;
+      })
+      .finally(() => {
+        if (revision !== loadRevision || isDestroyed) return;
+        loading = false;
+        tableEl?.setAttribute('aria-busy', 'false');
+      });
+  }
+
   // OAKS v1 Plugin Lifecycle
   // -------------------------------------------------------------------------
 
@@ -814,10 +824,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
           : null;
       searchQuery = typeof saved?.searchQuery === 'string' ? saved.searchQuery : '';
 
-      await loadData(ctx, selectedPersonId ?? rootPersonId);
-      if (!isDestroyed) {
-        renderFull(true, 'auto');
-      }
+      startList(ctx, selectedPersonId ?? rootPersonId, 'auto');
 
       return {
         settingsSchema: buildSettingsSchema(locale),
@@ -832,10 +839,7 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
         selectedPersonId = personId;
       }
       if (!isEagerSource) {
-        await loadData(ctx, personId);
-        if (!isDestroyed) {
-          renderFull(true, 'smooth');
-        }
+        startList(ctx, personId, 'smooth');
       } else {
         updateFilteredList(true, 'smooth');
       }
@@ -846,8 +850,18 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
       const unchanged = personId === selectedPersonId;
       selectedPersonId = personId;
       if (!isEagerSource) {
-        await ensurePersonLoaded(ctx, personId);
-        if (isDestroyed || selectedPersonId !== personId) return;
+        lookupCtrl.cancel();
+        void ensurePersonLoaded(ctx, personId)
+          .then(() => {
+            if (!isDestroyed && selectedPersonId === personId) updateFilteredList(true, 'smooth');
+          })
+          .catch(() => {
+            if (!isDestroyed && selectedPersonId === personId) {
+              isPartialData = true;
+              updateNotice();
+            }
+          });
+        return;
       }
       if (
         unchanged &&
@@ -883,7 +897,10 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
         throw new Error(`Unsupported export format: ${format}`);
       }
       const options = resolveOptions(settings, sortOverride);
+      if (loading) throw new Error(tr(locale).loading);
+      if (hasLoadError) throw new Error(tr(locale).loadError);
       const html = buildPrintHtml({
+        partial: isPartialData,
         display: lastDisplay,
         options,
         strings: tr(locale),
@@ -899,8 +916,9 @@ export function createPersonListPluginCallbacks(): OaksPluginCallbacks<'simple'>
     },
 
     onDestroy() {
-      flushPendingPersistPluginState();
       isDestroyed = true;
+      ++loadRevision;
+      loading = false;
       renderCtrl.cancel();
       lookupCtrl.cancel();
       if (scrollRafId !== null) {

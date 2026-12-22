@@ -2,7 +2,7 @@
  * OAKS v1 protocol & lifecycle tests for `person-list-oaks` using `createMockPluginHost`.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPlugin, type SimpleData, type SimpleIndividual } from '@oaksjs/plugin';
 import { createMockPluginHost } from '@oaksjs/devtools/test-harness';
 import { createPersonListPluginCallbacks } from './index';
@@ -77,7 +77,17 @@ class FakeElement {
   autocomplete = '';
   spellcheck = false;
   tabIndex = -1;
-  scrollTop = 0;
+  private offset = 0;
+  get scrollTop(): number {
+    return this.offset;
+  }
+  set scrollTop(value: number) {
+    // A browser clamps writes to the mounted rows and virtual spacers, not the model.
+    const body = this.ownerDoc.findByTag('tbody')?.innerHTML ?? '';
+    const rows = body.match(/data-person-id=/g)?.length ?? 0;
+    const spacers = [...body.matchAll(/height:(\d+)px/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+    this.offset = Math.max(0, Math.min(value, rows * 33 + spacers + 33 - this.clientHeight));
+  }
   clientHeight = 600;
   offsetHeight = 33;
   private readonly listeners = new Map<string, Listener[]>();
@@ -394,6 +404,9 @@ describe('person-list-oaks protocol & lifecycle', () => {
         theme: 'light',
         pluginState: { sortBy: 'birthDate', sortDirection: 'desc', searchQuery: 'curie' },
       });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       expect(ready.supportedExports).toEqual(['print-html']);
       expect(ready.settingsSchema?.sections.map((s) => s.id)).toEqual(['columns', 'appearance']);
@@ -435,6 +448,9 @@ describe('person-list-oaks protocol & lifecycle', () => {
         theme: 'light',
         settings: { showBirthDate: false, showDeathPlace: true },
       });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       const thead = fakeDoc.findByTag('thead');
       expect(thead?.innerHTML).not.toContain('Birth date');
@@ -498,6 +514,9 @@ describe('person-list-oaks protocol & lifecycle', () => {
     try {
       await host.waitForBooted();
       await host.init({ rootPersonId: 'I1', selectedPersonId: 'I1' });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       // Start slow lookup for I3, then supersede with I4 before I3 resolves
       const sel3 = host.setSelectedPerson('I3');
@@ -548,6 +567,9 @@ describe('person-list-oaks protocol & lifecycle', () => {
     try {
       await host.waitForBooted();
       await host.init({ rootPersonId: 'I1', selectedPersonId: 'I1' });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       // Start slow root change to I2; while it's awaiting, select I3 so ensurePersonLoaded merges I3
       const rootChange = host.setRootPerson('I2');
@@ -589,6 +611,9 @@ describe('person-list-oaks protocol & lifecycle', () => {
     try {
       await host.waitForBooted();
       const ready = await host.init({ rootPersonId: null, selectedPersonId: null });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
       expect(ready.supportedExports).toEqual(['print-html']);
       expect(host.fatalErrors).toEqual([]);
     } finally {
@@ -607,10 +632,15 @@ describe('person-list-oaks protocol & lifecycle', () => {
     try {
       await host.waitForBooted();
       await host.init({ rootPersonId: null, selectedPersonId: null });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       const table = fakeDoc.findByTag('table');
       const tbody = fakeDoc.findByTag('tbody');
       expect(tbody?.innerHTML).toContain('No people to display.');
+      expect(table?.getAttribute('aria-activedescendant')).toBeNull();
+      expect((await host.exportChart('print-html')).data).toContain('0 people');
       expect(table?.style.minWidth).toBe('100%');
       expect(fakeDoc.getElementById('person-list-oaks-style')).not.toBeNull();
 
@@ -642,11 +672,15 @@ describe('person-list-oaks protocol & lifecycle', () => {
         selectedPersonId: 'I3',
         pluginState: { searchQuery: 'alpha' },
       });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       // With filter 'alpha', I1 is matched in tbody and I3 is pinned in sticky tfoot.
       // Pressing ArrowUp should move from the bottom-pinned I3 into the last matched row (I1).
       const tableWrap = fakeDoc.findByClass('pl-table-wrap');
-      tableWrap?.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'ArrowUp' });
+      const table = fakeDoc.findByTag('table')!;
+      tableWrap?.dispatchEvent({ type: 'keydown', target: table, key: 'ArrowUp' });
       await host.flush(5);
       expect(host.selectedPeople.at(-1)).toBe('I1');
 
@@ -689,6 +723,9 @@ describe('person-list-oaks protocol & lifecycle', () => {
         selectedPersonId: null,
         locale: 'en',
       });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       expect(ready.supportedExports).toEqual(['print-html']);
       expect(ready.settingsSchema?.sections.map((s) => s.id)).toEqual(['columns', 'appearance']);
@@ -700,6 +737,9 @@ describe('person-list-oaks protocol & lifecycle', () => {
       expect(tbody?.innerHTML).toContain('role="alert"');
       expect(table?.style.minWidth).toBe('100%');
       expect(table?.getAttribute('aria-rowcount')).toBe('1');
+      await expect(host.exportChart('print-html')).rejects.toThrow('Could not load people');
+      await host.setLocale('pl');
+      await expect(host.exportChart('print-html')).rejects.toThrow('Nie udało się');
     } finally {
       plugin.destroy();
       host.close();
@@ -718,21 +758,129 @@ describe('person-list-oaks protocol & lifecycle', () => {
       sourceInfo: { isEager: false, label: 'Remote' },
       onGetAncestors: fail,
       onGetDescendants: fail,
-      onGetPeople: fail,
+      onGetPeople: ({ ids }) => {
+        if (ids[0] === 'I2') return subgraph(makeDataset(makePerson('I2', 'Bob', 'Beta')));
+        if (ids[0] === 'empty') return subgraph(makeDataset());
+        if (ids[0] === 'cancel')
+          throw { code: 'CANCELLED', message: 'Cancelled', retryable: false };
+        return fail();
+      },
     });
     const plugin = createPlugin<'simple'>(createPersonListPluginCallbacks(), { port: host.port });
 
     try {
       await host.waitForBooted();
       await host.init({ rootPersonId: 'I1', selectedPersonId: 'I1', locale: 'en' });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       const tbody = fakeDoc.findByTag('tbody');
       expect(tbody?.innerHTML).toContain('Could not load people from this data source.');
       expect(tbody?.innerHTML).toContain('role="alert"');
       expect(tbody?.innerHTML).not.toContain('No people to display.');
+      for (const id of ['empty', 'cancel']) {
+        await host.setSelectedPerson(id);
+        await expect(host.exportChart('print-html')).rejects.toThrow('Could not load');
+      }
+      await host.setSelectedPerson('I2');
+      await vi.waitFor(() =>
+        expect(tbody?.innerHTML).toContain('data-person-id="I2" data-sex="M" aria-selected="true"'),
+      );
+      expect(tbody?.innerHTML).not.toContain('role="alert"');
+      expect(fakeDoc.findByClass('pl-count')?.textContent).toContain('1');
+      expect(fakeDoc.findByClass('pl-notice')?.classList.contains('visible')).toBe(true);
+      fakeDoc.findByClass('pl-notice-close')!.dispatchEvent({ type: 'click' });
+      const printed = await host.exportChart('print-html');
+      expect(printed.data).toContain('Beta');
+      expect(printed.data).toContain('Showing loaded profiles only');
       expect(host.fatalErrors).toEqual([]);
     } finally {
       plugin.destroy();
+      host.close();
+    }
+  });
+
+  it.each([true, false])(
+    'prints full filtered results with persistent scope (truncated=%s)',
+    async (truncated) => {
+      const data = makeDataset(
+        ...Array.from({ length: 300 }, (_, i) =>
+          makePerson(String(i), 'Person', `Family${String(i).padStart(3, '0')}`),
+        ),
+      );
+      const host = createMockPluginHost({
+        sourceInfo: { isEager: true },
+        onGetAll: () => ({ ...subgraph(data, !truncated), scope: { truncated } }),
+      });
+      const plugin = createPlugin<'simple'>(createPersonListPluginCallbacks(), { port: host.port });
+      try {
+        await host.init({ rootPersonId: '299', locale: 'en' });
+        await vi.waitFor(() =>
+          expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+        );
+        const table = fakeDoc.findByTag('table')!;
+        const wrap = fakeDoc.findByClass('pl-table-wrap')!;
+        const input = fakeDoc.findByTag('input')!;
+        const type = (value: string) => {
+          input.value = value;
+          input.dispatchEvent({ type: 'input' });
+        };
+        const checkEnd = () => {
+          expect(wrap.scrollTop).toBeGreaterThan(9000);
+          expect(fakeDoc.findByTag('tbody')!.innerHTML).toContain('Family299');
+          expect(table.getAttribute('aria-activedescendant')).toBe('pl-row-299');
+        };
+        checkEnd();
+        wrap.scrollTop = 0;
+        wrap.dispatchEvent({ type: 'scroll' });
+        expect(table.getAttribute('aria-activedescendant')).toBeNull();
+        fakeDoc.findByClass('pl-notice-close')?.dispatchEvent({ type: 'click' });
+        for (const [locale, notice] of [
+          ['en', 'Showing loaded profiles only'],
+          ['pl', 'Pokazano tylko wczytane profile'],
+        ]) {
+          await host.setLocale(locale);
+          const full = String((await host.exportChart('print-html')).data);
+          expect(full.includes(notice)).toBe(truncated);
+          expect(full).toContain('Family000');
+          expect(full).toContain('Family299');
+          type('Family001');
+          const filtered = String((await host.exportChart('print-html')).data);
+          expect(filtered.includes(notice)).toBe(truncated);
+          expect(filtered).toContain('Family001');
+          expect(filtered).not.toContain('Family299');
+          type('nothing');
+          expect((await host.exportChart('print-html')).data).toContain('<tbody></tbody>');
+          type('');
+          checkEnd();
+        }
+        const sort = fakeDoc.createElement('button');
+        sort.dataset.sortField = 'lastName';
+        sort.focus();
+        fakeDoc.findByTag('thead')!.dispatchEvent({ type: 'click', target: sort });
+        expect(fakeDoc.activeElement).toBe(table);
+      } finally {
+        plugin.destroy();
+        host.close();
+      }
+    },
+  );
+
+  it('posts the final search over the port before immediate teardown', async () => {
+    const host = createMockPluginHost({ defaultData: makeDataset() });
+    const plugin = createPlugin<'simple'>(createPersonListPluginCallbacks(), { port: host.port });
+    try {
+      await host.init({ rootPersonId: null });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
+      const input = fakeDoc.findByTag('input')!;
+      input.value = 'Ada';
+      input.dispatchEvent({ type: 'input' });
+      plugin.destroy();
+      await vi.waitFor(() => expect(host.pluginStates.at(-1)).toEqual({ searchQuery: 'Ada' }));
+    } finally {
       host.close();
     }
   });
@@ -748,6 +896,9 @@ describe('person-list-oaks protocol & lifecycle', () => {
     try {
       await host.waitForBooted();
       await host.init({ rootPersonId: 'I1', selectedPersonId: 'I1' });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       await expect(host.exportChart('svg')).rejects.toThrow(/Unsupported export format: svg/);
     } finally {
@@ -770,6 +921,9 @@ describe('person-list-oaks protocol & lifecycle', () => {
     try {
       await host.waitForBooted();
       await host.init({ rootPersonId: 'I01', selectedPersonId: 'I01' });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       const table = fakeDoc.findByTag('table')!;
       const tbody = fakeDoc.findByTag('tbody')!;
@@ -777,33 +931,36 @@ describe('person-list-oaks protocol & lifecycle', () => {
       // 33px header + 5 * 33px visible rows = 198px clientHeight -> page step = 5
       tableWrap.clientHeight = 198;
 
+      expect(table.tabIndex).toBe(0);
+      expect(tableWrap.tabIndex).toBe(-1);
+      expect(tableWrap.getAttribute('aria-activedescendant')).toBeNull();
       expect(table.getAttribute('aria-rowcount')).toBe('26');
       expect(tbody.innerHTML).toContain('aria-rowindex="2"');
-      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I01');
+      expect(table.getAttribute('aria-activedescendant')).toBe('pl-row-I01');
 
       // PageDown moves from index 0 (I01) to index 5 (I06)
-      tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'PageDown' });
+      tableWrap.dispatchEvent({ type: 'keydown', target: table, key: 'PageDown' });
       await host.flush(5);
       expect(host.selectedPeople.at(-1)).toBe('I06');
-      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I06');
+      expect(table.getAttribute('aria-activedescendant')).toBe('pl-row-I06');
 
       // End jumps to the last row (I25)
-      tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'End' });
+      tableWrap.dispatchEvent({ type: 'keydown', target: table, key: 'End' });
       await host.flush(5);
       expect(host.selectedPeople.at(-1)).toBe('I25');
-      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I25');
+      expect(table.getAttribute('aria-activedescendant')).toBe('pl-row-I25');
 
       // PageUp moves back by 5 rows from index 24 (I25) to index 19 (I20)
-      tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'PageUp' });
+      tableWrap.dispatchEvent({ type: 'keydown', target: table, key: 'PageUp' });
       await host.flush(5);
       expect(host.selectedPeople.at(-1)).toBe('I20');
-      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I20');
+      expect(table.getAttribute('aria-activedescendant')).toBe('pl-row-I20');
 
       // Home jumps back to the first row (I01)
-      tableWrap.dispatchEvent({ type: 'keydown', target: tableWrap, key: 'Home' });
+      tableWrap.dispatchEvent({ type: 'keydown', target: table, key: 'Home' });
       await host.flush(5);
       expect(host.selectedPeople.at(-1)).toBe('I01');
-      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I01');
+      expect(table.getAttribute('aria-activedescendant')).toBe('pl-row-I01');
     } finally {
       plugin.destroy();
       host.close();
@@ -828,6 +985,9 @@ describe('person-list-oaks protocol & lifecycle', () => {
         selectedPersonId: 'I2',
         pluginState: { searchQuery: 'alpha' },
       });
+      await vi.waitFor(() =>
+        expect(fakeDoc.findByTag('table')?.getAttribute('aria-busy')).toBe('false'),
+      );
 
       const table = fakeDoc.findByTag('table')!;
       const tfoot = fakeDoc.findByTag('tfoot')!;
@@ -835,7 +995,7 @@ describe('person-list-oaks protocol & lifecycle', () => {
       // Header (1) + 1 matched row (I1) + 1 pinned footer row (I2) = 3
       expect(table.getAttribute('aria-rowcount')).toBe('3');
       expect(tfoot.innerHTML).toContain('aria-rowindex="3"');
-      expect(tableWrap.getAttribute('aria-activedescendant')).toBe('pl-row-I2');
+      expect(table.getAttribute('aria-activedescendant')).toBe('pl-row-I2');
     } finally {
       plugin.destroy();
       host.close();

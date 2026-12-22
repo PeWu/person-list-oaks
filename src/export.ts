@@ -13,6 +13,7 @@ export function buildPrintHtml(params: {
   options: PersonListOptions;
   strings: PersonListStrings;
   locale?: string;
+  partial?: boolean;
   treeLabel: string;
   query: string;
 }): string {
@@ -76,6 +77,7 @@ export function buildPrintHtml(params: {
 <body>
   <h1>${escapeHtml(heading)}</h1>
   <p>${escapeHtml(subtitle)}</p>
+  ${params.partial ? `<p>${escapeHtml(strings.partialNotice)}</p>` : ''}
   <table>
     <thead><tr>${headerCells}</tr></thead>
     <tbody>${bodyRows}</tbody>

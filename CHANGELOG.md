@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.7] - 2026-12-22
+
+- Upgrade to @oaksjs/plugin 0.1.9 and @oaksjs/devtools 0.3.4, decouple init readiness, and coalesce ResizeObserver updates via requestAnimationFrame.
+- Restore the selected row after loading or clearing filters and improve keyboard focus in the grid.
+- Recover after a successful lookup, identify partial results on paper and prevent printing failed loads as empty lists.
+- Send search changes to the host as you type so closing the pane does not discard a pending update.
+
 ## [0.2.6] - 2026-12-21
 
 ### Changed

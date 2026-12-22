@@ -25,6 +25,7 @@ export interface PersonListStrings {
   setRootAction: string;
   noPeople: string;
   noMatches: string;
+  loading: string;
   loadError: string;
   partialNotice: string;
   dismissNotice: string;
@@ -59,6 +60,7 @@ const EN: PersonListStrings = {
   setRootAction: 'Show chart for this person',
   noPeople: 'No people to display.',
   noMatches: 'No people match your filter.',
+  loading: 'Loading people…',
   loadError: 'Could not load people from this data source.',
   partialNotice: 'Showing loaded profiles only (partial dataset).',
   dismissNotice: 'Dismiss',
@@ -102,6 +104,7 @@ const PL: PersonListStrings = {
   setRootAction: 'Ustaw jako osobę główną',
   noPeople: 'Brak osób do wyświetlenia.',
   noMatches: 'Brak osób pasujących do filtra.',
+  loading: 'Wczytywanie osób…',
   loadError: 'Nie udało się wczytać listy osób z tego źródła danych.',
   partialNotice: 'Pokazano tylko wczytane profile (częściowy zestaw danych).',
   dismissNotice: 'Zamknij',
