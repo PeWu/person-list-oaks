@@ -17,7 +17,7 @@ import {
   sortRows,
 } from './data';
 import { buildPrintHtml } from './export';
-import { tr } from './i18n';
+import { resolveLocale, SUPPORTED_LOCALES, tr } from './i18n';
 import {
   computeSelectedScrollTop,
   computeVirtualRange,
@@ -613,13 +613,95 @@ describe('person-list-oaks', () => {
     expect(escapedLocaleHtml).toContain('<html lang="en&quot; onclick=&quot;alert(1)">');
   });
 
-  it('maintains EN/PL i18n parity with manifest.json', () => {
-    const en = tr('en');
-    const pl = tr('pl');
+  it('supports all 15 locales with key, placeholder, and manifest.json parity', () => {
+    const expectedLocales = [
+      'bg',
+      'cs',
+      'de',
+      'en',
+      'es',
+      'fi',
+      'fr',
+      'hu',
+      'it',
+      'nl',
+      'pl',
+      'pt',
+      'ru',
+      'sv',
+      'uk',
+    ] as const;
+    expect(SUPPORTED_LOCALES).toEqual(expectedLocales);
 
+    const en = tr('en');
+    const enKeys = Object.keys(en).sort() as Array<keyof typeof en>;
     expect(en.title).toBe(manifest.title);
-    expect(pl.title).toBe(manifest.locales.pl.title);
-    expect(Object.keys(en).sort()).toEqual(Object.keys(pl).sort());
+
+    const manifestLocales = manifest.locales as Record<
+      string,
+      { title: string; description: string; readme?: string }
+    >;
+    expect(Object.keys(manifestLocales).sort()).toEqual(expectedLocales.filter((l) => l !== 'en'));
+
+    for (const locale of expectedLocales) {
+      expect(resolveLocale(locale)).toBe(locale);
+      const strings = tr(locale);
+      expect(Object.keys(strings).sort()).toEqual(enKeys);
+
+      if (locale !== 'en') {
+        const entry = manifestLocales[locale]!;
+        expect(strings.title).toBe(entry.title);
+        expect(entry.title.length).toBeGreaterThan(0);
+        expect(entry.title.length).toBeLessThanOrEqual(120);
+        expect(entry.description.length).toBeGreaterThan(0);
+        expect(entry.description.length).toBeLessThanOrEqual(500);
+        expect(entry.readme).toBeUndefined();
+      }
+
+      for (const key of enKeys) {
+        expect(typeof strings[key]).toBe(typeof en[key]);
+        if (typeof strings[key] === 'string') {
+          expect(strings[key].trim().length).toBeGreaterThan(0);
+        }
+      }
+
+      const matchText = strings.matchCount(2, 5);
+      expect(matchText).toContain('2');
+      expect(matchText).toContain('5');
+
+      for (const count of [0, 1, 2, 5, 11, 21, 22]) {
+        const totalText = strings.totalCount(count);
+        expect(totalText).toContain(String(count));
+      }
+
+      const asc = strings.sortAscTitle('Col');
+      const desc = strings.sortDescTitle('Col');
+      expect(asc).toContain('Col');
+      expect(desc).toContain('Col');
+      expect(asc).not.toBe(desc);
+
+      const filteredPrint = strings.printSubtitle(2, 5, 'Curie');
+      expect(filteredPrint).toContain('2');
+      expect(filteredPrint).toContain('5');
+      expect(filteredPrint).toContain('Curie');
+
+      expect(strings.printSubtitle(5, 5, '')).toContain('5');
+      expect(strings.printSubtitle(1, 1, '')).toContain('1');
+    }
+
+    // Primary subtag extraction and fallback handling
+    expect(resolveLocale('de-DE')).toBe('de');
+    expect(resolveLocale('pt_BR')).toBe('pt');
+    expect(resolveLocale('uk_UA.UTF-8')).toBe('uk');
+    expect(resolveLocale('fr@euro')).toBe('fr');
+    expect(resolveLocale('  PL-pl  ')).toBe('pl');
+    expect(resolveLocale('zh-Hant-TW')).toBe('en');
+    expect(resolveLocale('sr@latin')).toBe('en');
+    expect(resolveLocale('')).toBe('en');
+    expect(resolveLocale(undefined)).toBe('en');
+    expect(resolveLocale('toString')).toBe('en');
+    expect(resolveLocale('constructor')).toBe('en');
+    expect(tr('unknown')).toBe(en);
   });
 
   it('formats dates using compact formatSimpleDate and adds print pagination + alert/rowindex semantics', () => {

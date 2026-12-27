@@ -1,6 +1,22 @@
 /**
- * Localized UI messages for `person-list-oaks` (English & Polish).
+ * Localized UI messages for `person-list-oaks` (15 languages).
  */
+
+import { bg } from './locales/bg';
+import { cs } from './locales/cs';
+import { de } from './locales/de';
+import { en } from './locales/en';
+import { es } from './locales/es';
+import { fi } from './locales/fi';
+import { fr } from './locales/fr';
+import { hu } from './locales/hu';
+import { it } from './locales/it';
+import { nl } from './locales/nl';
+import { pl } from './locales/pl';
+import { pt } from './locales/pt';
+import { ru } from './locales/ru';
+import { sv } from './locales/sv';
+import { uk } from './locales/uk';
 
 export interface PersonListStrings {
   title: string;
@@ -37,87 +53,57 @@ export interface PersonListStrings {
   printSubtitle: (matched: number, total: number, query: string) => string;
 }
 
-const EN: PersonListStrings = {
-  title: 'Person List',
-  searchPlaceholder: 'Filter by name, date, or place…',
-  searchAriaLabel: 'Filter people by name, date, or place',
-  clearSearch: 'Clear filter',
-  matchCount: (matched, total) => `${matched} of ${total}`,
-  totalCount: (total) => (total === 1 ? '1 person' : `${total} people`),
-  colLastName: 'Last name',
-  colFirstName: 'First name',
-  colBirthDate: 'Birth date',
-  colBirthPlace: 'Birth place',
-  colDeathDate: 'Death date',
-  colDeathPlace: 'Death place',
-  colNameFallback: 'Name',
-  colActions: 'Actions',
-  unnamedPerson: 'N.N.',
-  currentRootBadge: 'Root',
-  currentRootTitle: 'Current root person in the chart',
-  outsideFilterBadge: 'Not in filter',
-  outsideFilterTitle: 'Currently selected person does not match the active filter',
-  setRootAction: 'Show chart for this person',
-  noPeople: 'No people to display.',
-  noMatches: 'No people match your filter.',
-  loading: 'Loading people…',
-  loadError: 'Could not load people from this data source.',
-  partialNotice: 'Showing loaded profiles only (partial dataset).',
-  dismissNotice: 'Dismiss',
-  sortAscTitle: (col) => `Sort by ${col} (ascending)`,
-  sortDescTitle: (col) => `Sort by ${col} (descending)`,
-  sectionColumns: 'Columns',
-  sectionAppearance: 'Appearance',
-  fieldColorBySex: 'Color-code by sex',
-  printSubtitle: (matched, total, query) =>
-    query
-      ? `Showing ${matched} of ${total} people matching “${query}”`
-      : `${total} ${total === 1 ? 'person' : 'people'}`,
+export const SUPPORTED_LOCALES = [
+  'bg',
+  'cs',
+  'de',
+  'en',
+  'es',
+  'fi',
+  'fr',
+  'hu',
+  'it',
+  'nl',
+  'pl',
+  'pt',
+  'ru',
+  'sv',
+  'uk',
+] as const;
+
+export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
+
+const MESSAGES: Record<SupportedLocale, PersonListStrings> = {
+  bg,
+  cs,
+  de,
+  en,
+  es,
+  fi,
+  fr,
+  hu,
+  it,
+  nl,
+  pl,
+  pt,
+  ru,
+  sv,
+  uk,
 };
 
-const PL: PersonListStrings = {
-  title: 'Lista osób',
-  searchPlaceholder: 'Filtruj po nazwisku, imieniu, dacie lub miejscu…',
-  searchAriaLabel: 'Filtruj osoby po nazwisku, imieniu, dacie lub miejscu',
-  clearSearch: 'Wyczyść filtr',
-  matchCount: (matched, total) => `${matched} z ${total}`,
-  totalCount: (total) => {
-    if (total === 1) return '1 osoba';
-    const mod10 = total % 10;
-    const mod100 = total % 100;
-    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${total} osoby`;
-    return `${total} osób`;
-  },
-  colLastName: 'Nazwisko',
-  colFirstName: 'Imię',
-  colBirthDate: 'Data ur.',
-  colBirthPlace: 'Miejsce ur.',
-  colDeathDate: 'Data śmierci',
-  colDeathPlace: 'Miejsce śmierci',
-  colNameFallback: 'Osoba',
-  colActions: 'Akcje',
-  unnamedPerson: 'N.N.',
-  currentRootBadge: 'Główna',
-  currentRootTitle: 'Aktualna osoba główna na wykresie',
-  outsideFilterBadge: 'Poza filtrem',
-  outsideFilterTitle: 'Aktualnie wybrana osoba nie pasuje do aktywnego filtra',
-  setRootAction: 'Ustaw jako osobę główną',
-  noPeople: 'Brak osób do wyświetlenia.',
-  noMatches: 'Brak osób pasujących do filtra.',
-  loading: 'Wczytywanie osób…',
-  loadError: 'Nie udało się wczytać listy osób z tego źródła danych.',
-  partialNotice: 'Pokazano tylko wczytane profile (częściowy zestaw danych).',
-  dismissNotice: 'Zamknij',
-  sortAscTitle: (col) => `Sortuj według: ${col} (rosnąco)`,
-  sortDescTitle: (col) => `Sortuj według: ${col} (malejąco)`,
-  sectionColumns: 'Kolumny',
-  sectionAppearance: 'Wygląd',
-  fieldColorBySex: 'Koloruj według płci',
-  printSubtitle: (matched, total, query) =>
-    query ? `Pokazano ${matched} z ${total} osób dla filtra „${query}”` : `Liczba osób: ${total}`,
-};
+/** Resolves a BCP-47 or POSIX locale tag to its supported primary language subtag. */
+export function resolveLocale(locale?: string): SupportedLocale {
+  const primary = locale
+    ?.trim()
+    .split(/[-_.@]/)[0]
+    ?.toLowerCase();
+  if (primary && Object.prototype.hasOwnProperty.call(MESSAGES, primary)) {
+    return primary as SupportedLocale;
+  }
+  return 'en';
+}
 
 /** Returns localized UI strings for the given BCP-47 locale tag. */
-export function tr(locale: string): PersonListStrings {
-  return locale.toLowerCase().startsWith('pl') ? PL : EN;
+export function tr(locale?: string): PersonListStrings {
+  return MESSAGES[resolveLocale(locale)];
 }

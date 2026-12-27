@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.8] - 2026-12-27
+
+- Add translations for 13 additional languages (Bulgarian, Czech, German, Spanish, Finnish, French, Hungarian, Italian, Dutch, Portuguese, Russian, Swedish, and Ukrainian) alongside English and Polish, with improved locale tag matching.
+- Refine plugin description wording to remove internal terminology.
+
 ## [0.2.7] - 2026-12-22
 
 - Upgrade to @oaksjs/plugin 0.1.9 and @oaksjs/devtools 0.3.4, decouple init readiness, and coalesce ResizeObserver updates via requestAnimationFrame.
